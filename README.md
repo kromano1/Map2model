@@ -8,6 +8,8 @@ locally.
 
 ![Downtown Boston from live OpenStreetMap + Overture data](docs/boston.png)
 
+![Central Amsterdam as a round model with a labelled frame](docs/amsterdam.png)
+
 ![Beacon Hill and Boston Common: trees, park paths, the State House dome](docs/beacon-hill.png)
 
 ![Boston waterfront: sea from the coastline, wave texture, piers](docs/boston-harbor.png)
@@ -139,6 +141,31 @@ database or API key is needed.
    without rebuilding.
 
 For a new version, delete the old `assets/` folder and upload the new build.
+
+## WordPress plugin
+
+`npm run build:wp` builds the app and packages it as a WordPress plugin at
+`dist-wp/topoforge.zip` (source in `wordpress/topoforge/`).
+
+1. WordPress admin → **Plugins → Add New → Upload Plugin** → choose
+   `topoforge.zip` → **Install Now** → **Activate**.
+2. Edit a page, add a **Shortcode** block and enter `[topoforge]`. A
+   full-width page template gives the app the most room.
+
+| Shortcode | Effect |
+|---|---|
+| `[topoforge]` | The app, 85% of the screen height |
+| `[topoforge height="900px"]` | Custom height (px, vh, em, rem or %) |
+| `[topoforge area="-71.07,42.354,-71.06,42.36" shape="circle"]` | Start area (west,south,east,north) and shape |
+| `[topoforge fullscreen="no"]` | Hide the "Open full screen" link |
+
+The app runs in an iframe from the plugin folder, so the theme's styles and
+the app's styles can't interfere with each other. The plugin adds no settings,
+database tables or server-side requests. Links like
+`/your-page/?area=...&shape=circle` open the app at that area. Tested on
+WordPress 7.2 (PHP 8.3) with the default theme.
+
+![TopoForge inside a WordPress page](docs/wordpress.png)
 
 ## Develop
 
