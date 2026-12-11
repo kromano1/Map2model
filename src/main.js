@@ -1080,6 +1080,8 @@ const visited = new Set(['area']);
 function showPanelTab(name) {
   visited.add(name);
   for (const x of document.querySelectorAll('.ptabs button')) x.classList.toggle('active', x.dataset.tab === name);
+  // step 1 only chooses the area: the bar offers Next instead of Generate and downloads
+  document.body.classList.toggle('step-area', name === 'area');
   for (const p of document.querySelectorAll('[data-pane]')) p.classList.toggle('active', p.dataset.pane === name);
   document.querySelector('.tabbody')?.scrollTo?.({ top: 0 });
   updateGuide();
@@ -1112,10 +1114,14 @@ function updateGuide() {
   tab('layers').classList.toggle('done', hasArea && visited.has('layers'));
   tab('frame').classList.toggle('done', hasArea && visited.has('frame'));
   for (const b of document.querySelectorAll('[data-next]')) b.disabled = !hasArea || state.busy;
+  $('footer-next').disabled = !hasArea || state.busy;
   const fresh = state.result && state.result.key === modelKey();
   for (const id of ['export-3mf', 'export-stl', 'export-zip']) $(id).classList.toggle('ready', !!fresh && id === 'export-3mf');
   document.body.classList.toggle('has-result', !!state.result);
   $('generate').classList.toggle('attention', hasArea && !state.busy && (!state.result || !fresh) && visited.has('model'));
+  // once the model is current, downloading is the next step: Generate steps back
+  $('generate').classList.toggle('quiet', !!fresh);
+  $('generate').textContent = fresh ? 'Generate again' : 'Generate model';
   let html;
   if (state.busy) html = '';
   else if (!hasArea) html = '<b>Step 1:</b> choose an area: search for a place, draw on the map, or use the map view.';
@@ -1151,9 +1157,11 @@ function setProgress(fraction, step) {
 }
 function setBusy(busy) {
   state.busy = busy;
-  updateGuide();
+  // buttons first, so nothing below can leave Cancel showing after a build
   $('cancel').hidden = !busy;
   $('generate').hidden = busy;
+  document.body.classList.toggle('busy', busy);
+  updateGuide();
   drawShape();
   updateAreaCard();
 }
@@ -1188,6 +1196,7 @@ async function generate() {
   if (!state.bbox || state.busy) return;
   const bbox = { ...state.bbox };
   const s = structuredClone(state.settings);
+  setStatus('Building the model…');
   state.abort = new AbortController();
   const signal = state.abort.signal;
   setBusy(true);

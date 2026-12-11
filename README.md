@@ -19,7 +19,9 @@ locally.
 **Guided steps**: **1 Area → 2 Model → 3 Layers → 4 Frame → Generate →
 Download.** Each step has a Next button (Layers and Frame can be skipped), a
 tick shows finished steps, and a line above Generate says what to do next,
-including when settings changed since the last model.
+including when settings changed since the last model. On step 1 the bottom
+bar offers only **Next**; once a model is current, **3MF colour** is the main
+button and Generate becomes a quiet "Generate again".
 
 **Area**
 - **Suggestions as you type** (Photon, an OpenStreetMap geocoder built for

@@ -67,6 +67,8 @@ let failed = false;
 const check = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 async function generateAndWait(page) {
+  // step 1 (Area) offers Next instead of Generate
+  if (await page.isVisible('#footer-next')) await page.click('#footer-next');
   await page.click('#generate');
   await page.waitForFunction(() => {
     const s = document.getElementById('status');
@@ -100,11 +102,12 @@ try {
   // guided flow: step 1 with no area
   await page.goto(`http://localhost:${PORT}/`);
   check(/Step 1/.test(await page.textContent('#guide')), 'guide should start at step 1');
-  check(await page.isDisabled('.next-row .next >> nth=0'), 'Next is disabled until there is an area');
+  check(await page.isDisabled('#footer-next'), 'Next is disabled until there is an area');
   await page.goto(`http://localhost:${PORT}/?area=${[AREA.west, AREA.south, AREA.east, AREA.north].join(',')}`);
   await page.waitForSelector('#area-card dl');
   check(/Step 2/.test(await page.textContent('#guide')), 'guide should move to step 2 once there is an area');
-  await page.click('[data-pane="area"] [data-next="model"]');
+  check(!(await page.isVisible('#generate')), 'step 1 shows Next, not Generate');
+  await page.click('#footer-next');
   check(await page.isVisible('[data-pane="model"]'), 'Next should open the Model step');
   check(/Step 3/.test(await page.textContent('#guide')), 'guide should move to step 3 after Model');
   await page.click('[data-pane="model"] [data-next="layers"]');
