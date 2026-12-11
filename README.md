@@ -16,6 +16,11 @@ locally.
 
 ## Features
 
+**Guided steps**: **1 Area → 2 Model → 3 Layers → 4 Frame → Generate →
+Download.** Each step has a Next button (Layers and Frame can be skipped), a
+tick shows finished steps, and a line above Generate says what to do next,
+including when settings changed since the last model.
+
 **Area**
 - **Suggestions as you type** (Photon, an OpenStreetMap geocoder built for
   autocomplete): from 3 letters, after a short pause, ranked so cities and
@@ -23,9 +28,8 @@ locally.
   and Enter or a tap pick one; Escape closes the list.
 - Search (Nominatim): press Enter and the area is set around the best match
   at the chosen **area size** (500 m, 1 km, 2 km, 5 km, 10 km, or the place's
-  own extent), with other matches listed to switch to. A **quick 3D preview**
-  (coarse draft, no downloads) builds right away; Generate makes the full
-  model and reuses the data the preview downloaded.
+  own extent), with other matches listed to switch to, and you're taken to
+  the Model step.
 - Drag a shape on the map, use the current view, or place an exact size (km)
   at the map centre.
 - **Adjust the area on the map**: drag the ✥ handle in its middle to move it

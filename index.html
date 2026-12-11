@@ -80,10 +80,10 @@
         </header>
 
         <nav class="ptabs" role="tablist">
-          <button role="tab" data-tab="area" class="active">Area</button>
-          <button role="tab" data-tab="model">Model</button>
-          <button role="tab" data-tab="layers">Layers</button>
-          <button role="tab" data-tab="frame">Frame</button>
+          <button role="tab" data-tab="area" class="active"><span class="step">1</span>Area</button>
+          <button role="tab" data-tab="model"><span class="step">2</span>Model</button>
+          <button role="tab" data-tab="layers"><span class="step">3</span>Layers</button>
+          <button role="tab" data-tab="frame"><span class="step">4</span>Frame</button>
         </nav>
 
         <div class="tabbody">
@@ -113,7 +113,6 @@
               <button type="button" data-km="10">10 km</button>
               <button type="button" data-km="fit" title="Use the extent of the place you searched for">Fit place</button>
             </div>
-            <label class="switch"><input id="autoPreview" type="checkbox" /><span></span>Quick 3D preview after search</label>
             <label class="switch"><input id="areaFollowsMap" type="checkbox" /><span></span>Area moves when you drag the map</label>
 
             <div class="row">
@@ -131,6 +130,7 @@
             <div id="area-card" class="card">
               <p class="muted">Draw an area on the map, search for a place, or open a project.</p>
             </div>
+            <div class="next-row"><button type="button" class="next" data-next="model">Next: size, printer &amp; colours →</button></div>
           </section>
 
           <!-- MODEL ------------------------------------------------------- -->
@@ -235,6 +235,7 @@
                 <div id="band-colors" class="swatches"></div>
               </div>
             </div>
+            <div class="next-row"><button type="button" class="next" data-next="layers">Next: map layers →</button><button type="button" class="skip" data-next="generate">Skip to Generate</button></div>
           </section>
 
           <!-- LAYERS ------------------------------------------------------ -->
@@ -249,6 +250,7 @@
               <label class="inline">Width <input id="gpxWidthMM" type="number" min="0.4" max="5" step="0.1" /> mm</label>
               <button id="gpx-clear" type="button">Remove</button>
             </div>
+            <div class="next-row"><button type="button" class="next" data-next="frame">Next: frame &amp; label →</button><button type="button" class="skip" data-next="generate">Skip to Generate</button></div>
           </section>
 
           <!-- FRAME ------------------------------------------------------- -->
@@ -267,11 +269,13 @@
               <div class="layer"><span>Text colour</span><input type="color" data-color="text" /></div>
               <p class="muted">Labels sit on the straight bottom edge; on circles they follow the ring.</p>
             </div>
+            <div class="next-row"><button type="button" class="next primary" data-next="generate">Generate model</button></div>
           </section>
         </div>
 
         <footer class="actions">
           <div id="progress" hidden><div class="bar"><div></div></div><span></span></div>
+          <p id="guide" class="guide" aria-live="polite"></p>
           <p id="status" role="status"></p>
           <div class="row">
             <button id="generate" type="button" class="primary big" disabled>Generate model</button>

@@ -98,7 +98,6 @@ function defaultSettings() {
     filaments: 4,
     primeTower: true,
     slicer: 'bambu',
-    autoPreview: true,
     printer: '',
     bedW: 220,
     bedD: 220,
@@ -534,6 +533,7 @@ function bedLine() {
 
 function updateAreaCard() {
   renderFilamentList();
+  updateGuide();
   const card = $('area-card');
   if (state.bbox && !drawing) drawShape(); // keep the size label on the map current
   if (!state.bbox) {
@@ -642,7 +642,6 @@ $('area-size').addEventListener('click', (e) => {
     : map.getCenter();
   showView('map');
   setBBox(areaAround(c.lat, c.lng, s.areaKm), { fit: true });
-  quickPreview();
 });
 
 $('custom-place').addEventListener('click', () => {
@@ -832,22 +831,10 @@ function goToPlace(r) {
     renderSettings();
   }
   const place = r.name.split(',')[0];
-  if (best) setStatus(`Best view for ${place} (${best.what}): ${PRESET_NAMES[best.preset]} preset${typeof best.km === 'number' ? `, ${best.km} km` : ''}. Adjust it on the map or press Generate.`);
-  else setStatus(`Area set around ${place}. Adjust it on the map or press Generate.`);
-  quickPreview();
-}
-
-/** Fast low-detail model of the current area (if enabled). */
-function quickPreview() {
-  if (!state.settings.autoPreview || !state.bbox || areaLimits().tooBig) return;
-  if (state.busy) {
-    if (!state.jobDraft) return; // never interrupt a full build
-    state.abort?.abort();
-    clearTimeout(state.previewTimer);
-    state.previewTimer = setTimeout(quickPreview, 250);
-    return;
-  }
-  generate({ draft: true });
+  if (best) setStatus(`Best view for ${place} (${best.what}): ${PRESET_NAMES[best.preset]} preset${typeof best.km === 'number' ? `, ${best.km} km` : ''}.`);
+  else setStatus(`Area set around ${place}.`);
+  // next step: size, printer and colours
+  showPanelTab('model');
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -868,7 +855,7 @@ const BINDINGS = {
   'frame-enabled': 'frame.enabled', 'frame-widthMM': 'frame.widthMM', 'frame-heightMM': 'frame.heightMM',
   'frame-label': 'frame.label', 'frame-scaleBar': 'frame.scaleBar', 'frame-northArrow': 'frame.northArrow',
   'frame-textDepthMM': 'frame.textDepthMM',
-  printer: 'printer', bedW: 'bedW', bedD: 'bedD', fitBed: 'fitBed', autoPreview: 'autoPreview',
+  printer: 'printer', bedW: 'bedW', bedD: 'bedD', fitBed: 'fitBed',
   filaments: 'filaments', slicer: 'slicer', areaFollowsMap: 'areaFollowsMap', primeTower: 'primeTower',
 };
 // extra actions after some inputs change
@@ -1087,11 +1074,56 @@ function showGpx() {
 }
 
 // ------------------------------------------------------------------ panel + view tabs
-for (const b of document.querySelectorAll('.ptabs button')) {
+// ------------------------------------------------------------------ guided steps
+// 1 Area -> 2 Model -> 3 Layers -> 4 Frame -> Generate -> Download.
+const visited = new Set(['area']);
+function showPanelTab(name) {
+  visited.add(name);
+  for (const x of document.querySelectorAll('.ptabs button')) x.classList.toggle('active', x.dataset.tab === name);
+  for (const p of document.querySelectorAll('[data-pane]')) p.classList.toggle('active', p.dataset.pane === name);
+  document.querySelector('.tabbody')?.scrollTo?.({ top: 0 });
+  updateGuide();
+}
+for (const b of document.querySelectorAll('.ptabs button')) b.addEventListener('click', () => showPanelTab(b.dataset.tab));
+for (const b of document.querySelectorAll('[data-next]')) {
   b.addEventListener('click', () => {
-    for (const x of document.querySelectorAll('.ptabs button')) x.classList.toggle('active', x === b);
-    for (const p of document.querySelectorAll('[data-pane]')) p.classList.toggle('active', p.dataset.pane === b.dataset.tab);
+    if (b.dataset.next === 'generate') {
+      generate();
+      return;
+    }
+    showPanelTab(b.dataset.next);
+    if (isPhone()) document.querySelector('.ptabs').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
+}
+
+/** Everything that changes the model; a model built from other values is out of date. */
+function modelKey() {
+  return JSON.stringify([state.bbox, state.settings, state.gpx?.length ?? 0]);
+}
+
+/** One line telling you what to do next, plus ticks on finished steps. */
+function updateGuide() {
+  const g = $('guide');
+  if (!g) return;
+  const hasArea = !!state.bbox;
+  const tab = (name) => document.querySelector(`.ptabs button[data-tab="${name}"]`);
+  tab('area').classList.toggle('done', hasArea);
+  tab('model').classList.toggle('done', hasArea && visited.has('model'));
+  tab('layers').classList.toggle('done', hasArea && visited.has('layers'));
+  tab('frame').classList.toggle('done', hasArea && visited.has('frame'));
+  for (const b of document.querySelectorAll('[data-next]')) b.disabled = !hasArea || state.busy;
+  const fresh = state.result && state.result.key === modelKey();
+  for (const id of ['export-3mf', 'export-stl', 'export-zip']) $(id).classList.toggle('ready', !!fresh && id === 'export-3mf');
+  document.body.classList.toggle('has-result', !!state.result);
+  $('generate').classList.toggle('attention', hasArea && !state.busy && (!state.result || !fresh) && visited.has('model'));
+  let html;
+  if (state.busy) html = '';
+  else if (!hasArea) html = '<b>Step 1:</b> choose an area: search for a place, draw on the map, or use the map view.';
+  else if (!visited.has('model')) html = '<b>Step 2:</b> check the model size, your printer and the filament colours in <b>Model</b>.';
+  else if (!state.result) html = '<b>Step 3:</b> optionally pick map layers and a frame, then press <b>Generate model</b>.';
+  else if (!fresh) html = 'Settings changed since the last model: press <b>Generate model</b> to update it.';
+  else html = '<b>Done!</b> Download the <b>3MF colour</b> file for Bambu Studio / OrcaSlicer, or an STL.';
+  g.innerHTML = html;
 }
 function showView(name) {
   for (const b of document.querySelectorAll('.tabs > button')) b.classList.toggle('active', b.dataset.view === name);
@@ -1119,6 +1151,7 @@ function setProgress(fraction, step) {
 }
 function setBusy(busy) {
   state.busy = busy;
+  updateGuide();
   $('cancel').hidden = !busy;
   $('generate').hidden = busy;
   drawShape();
@@ -1151,17 +1184,10 @@ function runWorker(input, onProgress) {
 $('generate').addEventListener('click', () => generate());
 $('cancel').addEventListener('click', () => state.abort?.abort());
 
-async function generate({ draft = false } = {}) {
+async function generate() {
   if (!state.bbox || state.busy) return;
   const bbox = { ...state.bbox };
   const s = structuredClone(state.settings);
-  state.jobDraft = draft;
-  if (draft) {
-    // quick look: coarse terrain grid and fewer trees; same data, so the full
-    // build afterwards reuses the downloaded map features
-    s.cellMM = Math.max(s.cellMM, 1);
-    s.maxTrees = Math.min(s.maxTrees ?? 9000, 2500);
-  }
   state.abort = new AbortController();
   const signal = state.abort.signal;
   setBusy(true);
@@ -1245,7 +1271,7 @@ async function generate({ draft = false } = {}) {
       { bbox, settings: s, elevation, cols, rows, features, gpx: state.gpx },
       (step, f) => setProgress(0.55 + f * 0.45, step),
     );
-    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s, usedOverture: state.usedOverture, draft };
+    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s, usedOverture: state.usedOverture, key: modelKey() };
     const parts = coloredParts();
     showView('preview');
     preview.show(parts, msg.stats);
@@ -1256,12 +1282,11 @@ async function generate({ draft = false } = {}) {
     revealView();
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     const notes = `${osmOff ? ' Area too large for map layers: terrain only.' : ''}${osmNote}${overtureNote}`;
-    if (draft) setStatus(`Quick preview ready in ${secs} s. Press Generate model for full detail and downloads.${notes}`);
-    else setStatus(`Model ready in ${secs} s.${notes}`);
-    // a draft is for looking at only: export the full-detail model
-    for (const b of ['export-3mf', 'export-stl', 'export-zip']) $(b).disabled = draft;
+    setStatus(`Model ready in ${secs} s.${notes}`);
+    for (const b of ['export-3mf', 'export-stl', 'export-zip']) $(b).disabled = false;
+    updateGuide();
   } catch (err) {
-    if (signal.aborted) setStatus(draft ? 'Updating preview…' : 'Cancelled.');
+    if (signal.aborted) setStatus('Cancelled.');
     else { console.error(err); setStatus(err.message || String(err), true); }
   } finally {
     state.abort = null;

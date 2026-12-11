@@ -97,11 +97,25 @@ try {
   });
 
   // 1. rectangle city model
+  // guided flow: step 1 with no area
+  await page.goto(`http://localhost:${PORT}/`);
+  check(/Step 1/.test(await page.textContent('#guide')), 'guide should start at step 1');
+  check(await page.isDisabled('.next-row .next >> nth=0'), 'Next is disabled until there is an area');
   await page.goto(`http://localhost:${PORT}/?area=${[AREA.west, AREA.south, AREA.east, AREA.north].join(',')}`);
   await page.waitForSelector('#area-card dl');
+  check(/Step 2/.test(await page.textContent('#guide')), 'guide should move to step 2 once there is an area');
+  await page.click('[data-pane="area"] [data-next="model"]');
+  check(await page.isVisible('[data-pane="model"]'), 'Next should open the Model step');
+  check(/Step 3/.test(await page.textContent('#guide')), 'guide should move to step 3 after Model');
+  await page.click('[data-pane="model"] [data-next="layers"]');
+  await page.click('[data-pane="layers"] [data-next="frame"]');
+  console.log('steps done:', await page.$$eval('.ptabs button.done', (l) => l.map((b) => b.textContent.trim())));
+  await page.click('.ptabs button[data-tab="area"]');
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${outDir}/1-map.png` });
   await generateAndWait(page);
+  check(/Done!/.test(await page.textContent('#guide')), 'guide should say done after generating');
+  check(await page.$eval('#export-3mf', (b) => b.classList.contains('ready')), '3MF button should be highlighted');
   console.log('stats:', (await page.textContent('#stats')).replace(/\s+/g, ' '));
   if (!/Terrain data/.test(await page.textContent('#stats'))) throw new Error('missing terrain data row');
   await page.screenshot({ path: `${outDir}/2-city.png` });
@@ -146,14 +160,14 @@ try {
   await page.fill('#widthMM', '150');
   await page.dispatchEvent('#widthMM', 'change');
 
-  // area size buttons resize around the centre; quick preview builds a draft without downloads
+  // area size buttons resize around the centre (no automatic preview)
   await page.click('.ptabs button[data-tab="area"]');
   await page.click('#area-size button[data-km="0.5"]');
-  await page.waitForFunction(() => /Quick preview ready|rror/.test(document.getElementById('status').textContent) && document.getElementById('cancel').hidden, null, { timeout: 120000 });
+  await page.waitForTimeout(300);
   const card = (await page.textContent('#area-card')).replace(/\s+/g, ' ');
   check(/Real size ?(499|500) m/.test(card), 'area size button did not resize: ' + card.slice(0, 60));
-  check(await page.isDisabled('#export-3mf'), 'draft preview should not allow downloads');
-  console.log('size + preview:', await page.textContent('#status'));
+  check(/Settings changed/.test(await page.textContent('#guide')), 'guide should say the model is out of date');
+  console.log('size button + guide:', await page.textContent('#guide'));
   await page.goto(`http://localhost:${PORT}/?area=${[AREA.west, AREA.south, AREA.east, AREA.north].join(',')}`);
   await page.waitForSelector('#area-card dl');
 
