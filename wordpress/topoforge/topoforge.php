@@ -3,7 +3,7 @@
  * Plugin Name:       TopoForge 3D Map Models
  * Plugin URI:        https://github.com/kromano1/map2model
  * Description:       Turn any place on Earth into a 3D-printable model (terrain, buildings, roads, water, parks, trees) and export 3MF/STL, right in the browser. Add it to any page with the [topoforge] shortcode.
- * Version:           1.2.0
+ * Version:           1.3.0
  * Requires at least: 5.0
  * Requires PHP:      7.2
  * License:           MIT
@@ -14,7 +14,7 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
-define('TOPOFORGE_VERSION', '1.2.0');
+define('TOPOFORGE_VERSION', '1.3.0');
 
 /**
  * [topoforge] shortcode.
