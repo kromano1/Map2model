@@ -133,7 +133,11 @@ try {
   // printer: fits the width to the bed, warns when a typed width doesn't fit
   await page.click('.ptabs button[data-tab="model"]');
   await page.selectOption('#printer', 'bambu-a1mini');
-  check((await page.inputValue('#widthMM')) === '170', 'A1 mini should fit 170 mm, got ' + (await page.inputValue('#widthMM')));
+  // 4 filaments: a 45 mm strip stays free for the prime tower (bed 180 - 2x5 margin - 45 = 125 mm deep)
+  check((await page.inputValue('#widthMM')) === '137', 'A1 mini with prime tower should fit 137 mm, got ' + (await page.inputValue('#widthMM')));
+  await page.selectOption('#filaments', '1');
+  check((await page.inputValue('#widthMM')) === '170', 'A1 mini single colour should fit 170 mm, got ' + (await page.inputValue('#widthMM')));
+  await page.selectOption('#filaments', '4');
   await page.fill('#widthMM', '240');
   await page.dispatchEvent('#widthMM', 'change');
   check(/Larger than the Bambu Lab A1 mini bed/.test(await page.textContent('#area-card')), 'missing bed warning');
