@@ -56,6 +56,11 @@ locally.
   assigned a filament slot; with more parts than filaments, similar colours
   share one (parks + trees, buildings + frame text, terrain + roads + frame).
   The legend shows each part's slot.
+- **Prime tower room**: with more than one filament, the bed fit keeps a
+  45 mm strip at the back of the bed free for the slicer's prime (purge)
+  tower (Bambu Studio's is 35 mm wide with a 3 mm brim and sits at the back),
+  and the 3MF places the model in front of it. The 3D preview shades the
+  strip. Switch it off under the printer if you place the tower yourself.
 - **Bambu Studio / OrcaSlicer ready 3MF**: the file carries
   `Metadata/model_settings.config` with each part's filament ("extruder"),
   which Bambu Studio and OrcaSlicer read from any 3MF, so parts arrive

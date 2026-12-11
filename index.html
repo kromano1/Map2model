@@ -182,13 +182,14 @@
                 <option value="16">16 (four AMS)</option>
               </select>
             </label>
+            <label class="switch" data-needs-printer><input id="primeTower" type="checkbox" /><span></span>Leave room for the prime tower</label>
             <label>Slicer
               <select id="slicer">
                 <option value="bambu">Bambu / Orca</option>
                 <option value="generic">Prusa / Cura / other</option>
               </select>
             </label>
-            <p class="hint">The 3MF arrives with every part assigned to a filament slot. With more parts than filaments, parts of similar colour share one.</p>
+            <p class="hint">The 3MF arrives with every part assigned to a filament slot. With more parts than filaments, parts of similar colour share one. With more than one filament, a 45 mm strip at the back of the bed stays free for the slicer's prime tower.</p>
             <label>Model width <span class="unit">mm</span><input id="widthMM" type="number" min="30" max="500" step="5" /></label>
             <label>Base thickness <span class="unit">mm</span><input id="baseMM" type="number" min="0.6" max="20" step="0.2" /></label>
             <label>Detail

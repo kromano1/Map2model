@@ -17,8 +17,9 @@ const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&g
 /**
  * @param {{name:string,color:string,slot?:number,mesh:{pos:ArrayLike<number>, idx:ArrayLike<number>}}[]} parts
  *   slot: filament number (1-based); defaults to the part's position
- * @param {{title?:string, attribution?:string, slicer?:'bambu'|'generic', bed?:{w:number,d:number}}} meta
- *   bed: centre the model on a bed of this size (mm); otherwise it sits at the origin
+ * @param {{title?:string, attribution?:string, slicer?:'bambu'|'generic', bed?:{w:number,d:number,towerRoom?:number}}} meta
+ *   bed: centre the model on a bed of this size (mm), in front of a towerRoom-deep
+ *   strip kept free at the back for a prime tower; otherwise it sits at the origin
  */
 export function write3MF(parts, meta = {}) {
   const used = parts.filter((p) => p.mesh.idx.length > 0);
@@ -53,7 +54,8 @@ export function write3MF(parts, meta = {}) {
   used.forEach((_, k) => out.push(`<component objectid="${k + 2}"/>`));
   out.push('</components></object>');
   out.push('</resources>');
-  const t = meta.bed ? ` transform="1 0 0 0 1 0 0 0 1 ${f(meta.bed.w / 2)} ${f(meta.bed.d / 2)} 0"` : '';
+  // centred on the bed; with a prime tower strip at the back, centred in front of it
+  const t = meta.bed ? ` transform="1 0 0 0 1 0 0 0 1 ${f(meta.bed.w / 2)} ${f((meta.bed.d - (meta.bed.towerRoom ?? 0)) / 2)} 0"` : '';
   out.push(`<build><item objectid="${parentId}"${t}/></build>`);
   out.push('</model>');
 

@@ -96,6 +96,7 @@ function defaultSettings() {
     areaKm: 'best',
     areaFollowsMap: true,
     filaments: 4,
+    primeTower: true,
     slicer: 'bambu',
     autoPreview: true,
     printer: '',
@@ -167,22 +168,36 @@ function printFootprint(s = state.settings) {
 }
 
 /** Largest model width that fits the bed (either orientation). */
+// Multicolour prints need a prime (purge) tower on the bed: Bambu Studio's is
+// 35 mm wide with a 3 mm brim and sits along the back of the bed (default
+// x 15, y 220 on a 256 mm bed). Keep that strip free.
+const PRIME_TOWER_ROOM_MM = 45;
+
+/** Space the model may use on a bed: width, depth and the strip kept for the prime tower. */
+function bedSpace(bed, s = state.settings) {
+  const tower = s.filaments > 1 && s.primeTower !== false ? PRIME_TOWER_ROOM_MM : 0;
+  return { W: bed.w - 2 * BED_MARGIN_MM, D: bed.d - 2 * BED_MARGIN_MM - tower, tower };
+}
+
+/** Widest model (mm, frame excluded) that fits the bed as placed, unrotated. */
+function bedFitWidth(bed, aspect, fr, s = state.settings) {
+  const { W, D } = bedSpace(bed, s);
+  return Math.max(30, Math.min(500, Math.floor(Math.min(W - fr, (D - fr) / aspect))));
+}
+
 function fitToBed() {
   const s = state.settings;
   const bed = currentBed(s);
   const fp = printFootprint(s);
   if (!bed || !s.fitBed || !fp) return;
-  const W = bed.w - 2 * BED_MARGIN_MM, D = bed.d - 2 * BED_MARGIN_MM;
-  const fit = (bw, bd) => Math.min(bw - fp.fr, (bd - fp.fr) / fp.aspect);
-  const w = Math.floor(Math.max(fit(W, D), fit(D, W)));
-  s.widthMM = Math.max(30, Math.min(500, w));
+  s.widthMM = bedFitWidth(bed, fp.aspect, fp.fr, s);
   writeInput($('widthMM'), s.widthMM);
 }
 
-/** Does the footprint fit the bed, possibly rotated 90°? */
+/** Does the footprint fit the bed as it is placed (prime tower strip kept free)? */
 function fitsBed(fp, bed) {
-  const W = bed.w - 2 * BED_MARGIN_MM, D = bed.d - 2 * BED_MARGIN_MM;
-  return (fp.w <= W + 0.5 && fp.d <= D + 0.5) || (fp.w <= D + 0.5 && fp.d <= W + 0.5);
+  const { W, D } = bedSpace(bed);
+  return fp.w <= W + 0.5 && fp.d <= D + 0.5;
 }
 
 const PRESET_NAMES = { city: 'City', town: 'Town', landscape: 'Landscape', mountain: 'Mountain' };
@@ -472,11 +487,7 @@ function sizeTip(b) {
   const fr = s.frame.enabled ? 2 * s.frame.widthMM : 0;
   const bed = currentBed(s);
   let wMM = s.widthMM;
-  if (bed && s.fitBed) {
-    const W = bed.w - 2 * BED_MARGIN_MM, D = bed.d - 2 * BED_MARGIN_MM;
-    const fit = (bw, bd) => Math.min(bw - fr, (bd - fr) / aspect);
-    wMM = Math.max(30, Math.min(500, Math.floor(Math.max(fit(W, D), fit(D, W)))));
-  }
+  if (bed && s.fitBed) wMM = bedFitWidth(bed, aspect, fr, s);
   const fp = { w: wMM + fr, d: aspect * wMM + fr };
   const ok = !bed || fitsBed(fp, bed);
   const mPerMM = width / wMM;
@@ -504,7 +515,8 @@ function areaLimits() {
 /** Show the printer bed under the model in the 3D preview. */
 function updateBedPreview() {
   if (!state.result) return;
-  preview.setBed(currentBed());
+  const bed = currentBed();
+  preview.setBed(bed && { ...bed, towerRoom: bedSpace(bed).tower });
 }
 
 function bedLine() {
@@ -516,7 +528,7 @@ function bedLine() {
     ? `<p class="error">The last model is ${state.result.stats.maxZ.toFixed(0)} mm tall; the ${escapeHtml(bed.name)} prints up to ${bed.h} mm. Lower the building height scale or exaggeration.</p>`
     : '';
   return tall + (ok
-    ? `<p class="ok">✓ Fits the ${escapeHtml(bed.name)} bed (${bed.w} × ${bed.d} mm).</p>`
+    ? `<p class="ok">✓ Fits the ${escapeHtml(bed.name)} bed (${bed.w} × ${bed.d} mm)${bedSpace(bed).tower ? ', with room for the prime tower' : ''}.</p>`
     : `<p class="error">Larger than the ${escapeHtml(bed.name)} bed (${bed.w} × ${bed.d} mm). Turn on “Fit the model to the bed” or lower the model width.</p>`);
 }
 
@@ -856,7 +868,7 @@ const BINDINGS = {
   'frame-label': 'frame.label', 'frame-scaleBar': 'frame.scaleBar', 'frame-northArrow': 'frame.northArrow',
   'frame-textDepthMM': 'frame.textDepthMM',
   printer: 'printer', bedW: 'bedW', bedD: 'bedD', fitBed: 'fitBed', autoPreview: 'autoPreview',
-  filaments: 'filaments', slicer: 'slicer', areaFollowsMap: 'areaFollowsMap',
+  filaments: 'filaments', slicer: 'slicer', areaFollowsMap: 'areaFollowsMap', primeTower: 'primeTower',
 };
 // extra actions after some inputs change
 const AFTER = {
@@ -871,7 +883,8 @@ const AFTER = {
     updateBedPreview();
     renderLegend();
   },
-  filaments: () => renderLegend(),
+  filaments: () => { renderLegend(); updateBedPreview(); },
+  primeTower: () => updateBedPreview(),
   bedW: () => updateBedPreview(),
   bedD: () => updateBedPreview(),
 };
@@ -1398,7 +1411,8 @@ $('export-3mf').addEventListener('click', () => {
     return { name: p.label, color: filaments.find((f) => f.slot === slot)?.color ?? p.color, slot, mesh: p.mesh };
   });
   const s = state.settings;
-  download(write3MF(parts, { title: baseName(), attribution: attribution(), slicer: s.slicer, bed: currentBed() }), `${baseName()}.3mf`, 'model/3mf');
+  const bed = currentBed();
+  download(write3MF(parts, { title: baseName(), attribution: attribution(), slicer: s.slicer, bed: bed && { ...bed, towerRoom: bedSpace(bed).tower } }), `${baseName()}.3mf`, 'model/3mf');
   setStatus(`3MF saved with ${filaments.length} filament${filaments.length === 1 ? '' : 's'}: `
     + filaments.map((f) => `${f.slot} = ${f.parts.join(' + ')}`).join(' · ') + '.');
 });

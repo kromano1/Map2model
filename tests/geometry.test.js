@@ -354,6 +354,9 @@ describe('full model + exporters', () => {
     // Bambu Studio: no material colours (they'd become triangle painting), filament per part instead
     expect(xml).not.toContain('basematerials');
     expect(xml).toContain('transform="1 0 0 0 1 0 0 0 1 128 128 0"');
+    // with a prime tower strip at the back, the model sits in front of it
+    const withTower = strFromU8(unzipSync(write3MF(parts.map((p) => ({ name: p.label, mesh: p.mesh, color: '#123456' })), { slicer: 'bambu', bed: { w: 256, d: 256, towerRoom: 45 } }))['3D/3dmodel.model']);
+    expect(withTower).toContain('transform="1 0 0 0 1 0 0 0 1 128 105.5 0"');
     const parent = xml.match(/<object id="(\d+)"[^>]*><components>/)[1];
     expect(cfg).toContain(`<object id="${parent}">`);
     const partIds = [...cfg.matchAll(/<part id="(\d+)"/g)].map((m) => +m[1]);

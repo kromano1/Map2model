@@ -98,7 +98,7 @@ export class Preview {
   /** Printer bed under the model ({w, d} in mm), or null for a plain plate. */
   setBed(bed) {
     const next = bed && bed.w > 0 && bed.d > 0 ? bed : null;
-    const changed = next?.w !== this.bed?.w || next?.d !== this.bed?.d;
+    const changed = next?.w !== this.bed?.w || next?.d !== this.bed?.d || next?.towerRoom !== this.bed?.towerRoom;
     this.bed = next;
     this.applyPlate();
     if (changed) this.view('angle');
@@ -108,17 +108,33 @@ export class Preview {
     if (!this.plate || !this.size) return;
     this.bedEdge?.removeFromParent();
     this.bedEdge = null;
+    this.towerZone?.removeFromParent();
+    this.towerZone = null;
     if (this.bed) {
+      // the model is centred in front of the prime tower strip, so the bed
+      // extends further back (+y) by the strip's depth
+      const tower = this.bed.towerRoom ?? 0;
       this.plate.scale.set(this.bed.w, this.bed.d, 1);
+      this.plate.position.y = tower / 2;
       this.plate.material.opacity = 0.55;
+      if (tower) {
+        const zone = new THREE.Mesh(
+          new THREE.PlaneGeometry(this.bed.w - 10, tower - 5),
+          new THREE.MeshBasicMaterial({ color: 0xe0a030, transparent: true, opacity: 0.28, depthWrite: false }),
+        );
+        zone.position.set(0, tower / 2 + this.bed.d / 2 - tower / 2 - 2.5, 0.03);
+        this.scene.add(zone);
+        this.towerZone = zone;
+      }
       const edge = new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.PlaneGeometry(this.bed.w, this.bed.d)),
         new THREE.LineBasicMaterial({ color: 0x2f7d5b }),
       );
-      edge.position.z = 0.02;
+      edge.position.set(0, tower / 2, 0.02);
       this.scene.add(edge);
       this.bedEdge = edge;
     } else {
+      this.plate.position.y = 0;
       this.plate.scale.set(this.size * 1.3, this.size * 1.3, 1);
       this.plate.material.opacity = 0.35;
     }
