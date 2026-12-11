@@ -1,7 +1,7 @@
 import 'leaflet/dist/leaflet.css';
 import './style.css';
 import L from 'leaflet';
-import { searchPlace } from './data/geocode.js';
+import { searchPlace, suggestPlaces } from './data/geocode.js';
 import { bestView } from './data/bestview.js';
 import { sanitizeSettings, oneOf, cleanBBox, cleanLines } from './settings-sanitize.js';
 import { buildQuery, fetchOverpass, parseOverpass } from './data/overpass.js';
@@ -465,10 +465,122 @@ $('custom-place').addEventListener('click', () => {
 });
 
 // ------------------------------------------------------------------ search
+// Suggestions appear while typing (Photon); Enter or a click picks one.
+// Enter before any suggestion has arrived runs the full search (Nominatim).
+const suggest = { items: [], active: -1, timer: 0, abort: null, query: '' };
+
+function closeSuggestions() {
+  clearTimeout(suggest.timer);
+  suggest.abort?.abort();
+  suggest.items = [];
+  suggest.active = -1;
+  const list = $('search-results');
+  if (list.dataset.mode === 'suggest') { list.hidden = true; list.replaceChildren(); }
+  $('search-q').setAttribute('aria-expanded', 'false');
+  $('search-q').removeAttribute('aria-activedescendant');
+}
+
+function renderSuggestions() {
+  const list = $('search-results');
+  list.dataset.mode = 'suggest';
+  list.replaceChildren();
+  suggest.items.forEach((r, k) => {
+    const li = document.createElement('li');
+    li.id = `suggestion-${k}`;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', String(k === suggest.active));
+    li.classList.toggle('active', k === suggest.active);
+    const b = document.createElement('b');
+    b.textContent = r.label;
+    li.append(b);
+    if (r.detail) {
+      const small = document.createElement('small');
+      small.textContent = r.detail;
+      li.append(small);
+    }
+    // pointerdown, not click: the input's blur would close the list first
+    li.addEventListener('pointerdown', (e) => { e.preventDefault(); pickSuggestion(k); });
+    list.append(li);
+  });
+  const open = suggest.items.length > 0;
+  list.hidden = !open;
+  $('search-q').setAttribute('aria-expanded', String(open));
+  if (suggest.active >= 0) $('search-q').setAttribute('aria-activedescendant', `suggestion-${suggest.active}`);
+  else $('search-q').removeAttribute('aria-activedescendant');
+}
+
+function pickSuggestion(k) {
+  const r = suggest.items[k];
+  if (!r) return;
+  $('search-q').value = r.name;
+  closeSuggestions();
+  goToPlace(r);
+}
+
+$('search-q').addEventListener('input', () => {
+  const q = $('search-q').value.trim();
+  clearTimeout(suggest.timer);
+  suggest.abort?.abort();
+  if (q.length < 3) { closeSuggestions(); return; }
+  suggest.timer = setTimeout(async () => {
+    const ctl = new AbortController();
+    suggest.abort = ctl;
+    try {
+      const c = map.getCenter();
+      const opts = { signal: ctl.signal, near: { lat: c.lat, lon: c.lng }, lang: (navigator.language || 'en').slice(0, 2) };
+      // one retry: a dropped connection shouldn't mean no suggestions
+      const items = await suggestPlaces(q, opts).catch(async (err) => {
+        if (ctl.signal.aborted) throw err;
+        await new Promise((r) => setTimeout(r, 600));
+        return suggestPlaces(q, opts);
+      });
+      if (ctl.signal.aborted || $('search-q').value.trim() !== q) return;
+      suggest.items = items;
+      suggest.active = -1;
+      suggest.query = q;
+      renderSuggestions();
+    } catch (err) {
+      if (err.name !== 'AbortError') console.warn('Suggestions unavailable:', err.message);
+    }
+  }, 250);
+});
+
+$('search-q').addEventListener('keydown', (e) => {
+  const n = suggest.items.length;
+  if (e.key === 'ArrowDown' && n) {
+    e.preventDefault();
+    suggest.active = (suggest.active + 1) % n;
+    renderSuggestions();
+  } else if (e.key === 'ArrowUp' && n) {
+    e.preventDefault();
+    suggest.active = suggest.active <= 0 ? n - 1 : suggest.active - 1;
+    renderSuggestions();
+  } else if (e.key === 'Escape' && n) {
+    e.preventDefault();
+    closeSuggestions();
+  } else if (e.key === 'Enter' && n && suggest.query === $('search-q').value.trim()) {
+    // the list matches what's typed: take the highlighted (or first) suggestion
+    e.preventDefault();
+    pickSuggestion(Math.max(0, suggest.active));
+  }
+});
+$('search-q').addEventListener('blur', () => {
+  setTimeout(closeSuggestions, 150);
+  document.body.classList.remove('searching');
+});
+// phones: give the suggestions room above the on-screen keyboard
+$('search-q').addEventListener('focus', () => {
+  if (!isPhone()) return;
+  document.body.classList.add('searching');
+  setTimeout(() => $('search').scrollIntoView({ block: 'start', behavior: 'smooth' }), 250);
+});
+
 $('search').addEventListener('submit', async (e) => {
   e.preventDefault();
+  closeSuggestions();
   const q = $('search-q').value.trim();
   const list = $('search-results');
+  list.dataset.mode = 'results';
   if (!q) return;
   list.hidden = false;
   list.innerHTML = '<li>Searching…</li>';

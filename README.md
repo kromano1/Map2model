@@ -17,6 +17,10 @@ locally.
 ## Features
 
 **Area**
+- **Suggestions as you type** (Photon, an OpenStreetMap geocoder built for
+  autocomplete): from 3 letters, after a short pause, ranked so cities and
+  towns come before same-named villages and nudged toward the map. Arrow keys
+  and Enter or a tap pick one; Escape closes the list.
 - Search (Nominatim): press Enter and the area is set around the best match
   at the chosen **area size** (500 m, 1 km, 2 km, 5 km, 10 km, or the place's
   own extent), with other matches listed to switch to. A **quick 3D preview**
@@ -124,6 +128,7 @@ locally.
 | Base map | `tile.openstreetmap.org` | [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/) |
 | Features | Public Overpass API (`overpass-api.de`, with fallbacks) | ODbL, © OpenStreetMap contributors |
 | Search | Nominatim | [Usage policy](https://operations.osmfoundation.org/policies/nominatim/): max 1 req/s, search on submit only |
+| Place search | [Photon](https://photon.komoot.io) for suggestions while typing, [Nominatim](https://nominatim.org) for Enter | Fair use: suggestions are debounced, cached and cancelled as you type; Nominatim at most once a second |
 | Building heights | [Overture Maps](https://overturemaps.org) buildings PMTiles (latest release from its STAC catalog) | ODbL / CDLA-Permissive-2.0 / CC BY 4.0 depending on source; attribution shown in the app and 3MF |
 | Elevation | [Mapterhorn](https://mapterhorn.com) (national LiDAR/DEMs plus Copernicus GLO-30), with [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (Mapzen/Tilezen) as fallback | Attribution required (shown in the app and written into 3MF metadata) |
 

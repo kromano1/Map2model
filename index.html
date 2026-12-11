@@ -90,10 +90,10 @@
           <!-- AREA ------------------------------------------------------- -->
           <section data-pane="area" class="active">
             <form id="search" class="row">
-              <input id="search-q" type="search" placeholder="Search a place or address" autocomplete="off" />
+              <input id="search-q" type="search" placeholder="Search a place or address" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results" aria-label="Search a place or address" />
               <button type="submit">Search</button>
             </form>
-            <ul id="search-results" hidden></ul>
+            <ul id="search-results" role="listbox" aria-label="Places" hidden></ul>
 
             <h3>Shape</h3>
             <div class="seg" id="shape">
@@ -286,7 +286,7 @@
           <p class="credits">
             Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL) ·
             Buildings: <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a> ·
-            <span id="elev-credit"></span> Search: <a href="https://nominatim.org" target="_blank" rel="noopener">Nominatim</a>
+            <span id="elev-credit"></span> Search: <a href="https://photon.komoot.io" target="_blank" rel="noopener">Photon</a> &amp; <a href="https://nominatim.org" target="_blank" rel="noopener">Nominatim</a>
           </p>
         </footer>
       </aside>

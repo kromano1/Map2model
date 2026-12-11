@@ -521,3 +521,33 @@ describe('opening untrusted project files', async () => {
     expect(cleanLines('nope')).toBe(null);
   });
 });
+
+describe('search suggestions (Photon)', async () => {
+  const { photonToPlace } = await import('../src/data/geocode.js');
+  const { bestView } = await import('../src/data/bestview.js');
+  it('maps a Photon city to a place that gets the city view', () => {
+    const r = photonToPlace({
+      geometry: { coordinates: [-71.0578, 42.3588] },
+      properties: { name: 'Boston', osm_key: 'place', osm_value: 'city', type: 'city', state: 'Massachusetts', country: 'United States', extent: [-71.19, 42.39, -70.80, 42.22] },
+    });
+    expect(r).toMatchObject({ label: 'Boston', name: 'Boston, Massachusetts, United States', lat: 42.3588, lon: -71.0578, kind: 'city', category: 'place' });
+    expect(r.bbox).toEqual([42.22, 42.39, -71.19, -70.80]); // [south, north, west, east]
+    expect(bestView(r)).toMatchObject({ preset: 'city', km: 2 });
+  });
+  it('ranks cities and towns above same-prefix villages', async () => {
+    const { rankSuggestions } = await import('../src/data/geocode.js');
+    const list = [
+      { label: 'Bost', kind: 'village' },
+      { label: 'Bosta', kind: 'village' },
+      { label: 'Boston Consulting Group', kind: 'office' },
+      { label: 'Boston', kind: 'city' },
+      { label: 'Old Boston', kind: 'town' },
+    ];
+    expect(rankSuggestions(list, 'bost').map((r) => r.label)).toEqual(['Boston', 'Bost', 'Bosta', 'Boston Consulting Group', 'Old Boston']);
+  });
+  it('treats a university as a landmark and skips features without coordinates', () => {
+    const r = photonToPlace({ geometry: { coordinates: [-71.1, 42.35] }, properties: { name: 'Boston University', osm_key: 'amenity', osm_value: 'university', type: 'house' } });
+    expect(bestView(r)).toMatchObject({ km: 'fit' });
+    expect(photonToPlace({ properties: { name: 'x' } })).toBe(null);
+  });
+});
