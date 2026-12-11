@@ -1,0 +1,32 @@
+# TopoForge on Apache / LiteSpeed hosting (e.g. Hostinger shared hosting).
+# Upload the contents of dist/ (including this file) to public_html.
+
+# Always serve over HTTPS
+RewriteEngine On
+RewriteCond %{HTTPS} !=on
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# Correct types for the font and model files
+AddType application/javascript .js .mjs
+AddType application/json .json
+AddType image/webp .webp
+
+# Compress text assets
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json image/svg+xml
+</IfModule>
+
+# Files in assets/ have a content hash in their name: cache them for a year.
+# index.html must always be fresh so new deploys show up immediately.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(js|css|woff2?|png|svg|webp|json)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+  <FilesMatch "\.html$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
+Options -Indexes

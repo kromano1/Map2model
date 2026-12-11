@@ -120,6 +120,26 @@ for heavy traffic, run your own tile and Overpass servers.
 - Every part except font outlines is a closed, consistently oriented solid;
   the unit tests check this edge by edge.
 
+## Host it
+
+The build is a static site: `npm run build` writes everything to `dist/`
+(one page plus hashed assets, about 1 MB). Every map, elevation and building
+service it uses is called from the visitor's browser, so no server code,
+database or API key is needed.
+
+**Hostinger (or any Apache/LiteSpeed shared hosting):**
+
+1. `npm run build`
+2. In hPanel open **Files → File Manager → public_html**, delete the default
+   `default.php`, and upload the *contents* of `dist/` (or upload a zip of them
+   and use **Extract**). Hidden files must be included: `dist/.htaccess` forces
+   HTTPS and sets caching and compression.
+3. Open your domain. To host it in a sub-folder (e.g. `/topoforge/`), upload
+   into `public_html/topoforge/` instead; paths are relative, so this works
+   without rebuilding.
+
+For a new version, delete the old `assets/` folder and upload the new build.
+
 ## Develop
 
 ```bash
