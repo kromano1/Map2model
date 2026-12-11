@@ -544,6 +544,8 @@ describe('search suggestions (Photon)', async () => {
       { label: 'Old Boston', kind: 'town' },
     ];
     expect(rankSuggestions(list, 'bost').map((r) => r.label)).toEqual(['Boston', 'Bost', 'Bosta', 'Boston Consulting Group', 'Old Boston']);
+    const dup = [{ label: 'Amsterdam', detail: 'North Holland, Netherlands', kind: 'city' }, { label: 'Amsterdam', detail: 'North Holland, Netherlands', kind: 'municipality' }, { label: 'Amsterdam', detail: 'New York, United States', kind: 'city' }];
+    expect(rankSuggestions(dup, 'amsterd').map((r) => r.detail)).toEqual(['North Holland, Netherlands', 'New York, United States']);
   });
   it('treats a university as a landmark and skips features without coordinates', () => {
     const r = photonToPlace({ geometry: { coordinates: [-71.1, 42.35] }, properties: { name: 'Boston University', osm_key: 'amenity', osm_value: 'university', type: 'house' } });

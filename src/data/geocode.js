@@ -69,7 +69,16 @@ const KIND_WEIGHT = { city: 5, town: 4, municipality: 3, village: 2, suburb: 2, 
 export function rankSuggestions(list, query) {
   const q = query.trim().toLowerCase();
   const score = (r) => (r.label.toLowerCase().startsWith(q) ? 10 : 0) + (KIND_WEIGHT[r.kind] ?? 0);
-  return list.map((r, i) => ({ r, i, s: score(r) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.r);
+  const ranked = list.map((r, i) => ({ r, i, s: score(r) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.r);
+  // a city and its municipal boundary often come back as two entries with the
+  // same name and region: keep the first (the higher-ranked one)
+  const seen = new Set();
+  return ranked.filter((r) => {
+    const key = `${r.label}|${r.detail ?? ''}`.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** Photon GeoJSON feature -> the place shape searchPlace returns. */
