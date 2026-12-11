@@ -146,6 +146,15 @@ label.switch input:focus-visible + span { outline: 2px solid var(--accent); outl
 .area-handle.resize.ne, .area-handle.resize.sw { cursor: nesw-resize; }
 .area-handle:focus-visible { outline: 3px solid #4fae84; outline-offset: 2px; }
 .leaflet-dragging .area-handle { cursor: grabbing; }
+.leaflet-tooltip.size-tip.editable { cursor: pointer; pointer-events: auto; }
+.leaflet-tooltip.size-tip.editable::after { content: '✎ tap to type a size'; display: block; font-weight: 500; font-size: 10.5px; opacity: .7; margin-top: 1px; }
+@media (hover: hover) and (pointer: fine) { .leaflet-tooltip.size-tip.editable::after { content: '✎ click to type a size'; } }
+.size-popup .leaflet-popup-content { margin: 10px 12px; }
+.size-editor label { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font: 500 13px/1.3 system-ui, sans-serif; color: #1d2421; }
+.size-editor input { width: 84px; margin-left: auto; font-size: 16px; padding: 4px 6px; }
+.size-editor .unit { width: 22px; color: #6b746f; font-size: 12px; }
+.size-editor .row { display: flex; gap: 6px; }
+.size-editor .row button { flex: 1; }
 /* a label with its control on a full-width line underneath */
 label.stack { flex-direction: column; align-items: stretch; gap: 4px; }
 label.stack > select { width: 100%; }

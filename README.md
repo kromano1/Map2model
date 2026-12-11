@@ -29,8 +29,11 @@ locally.
 - Drag a shape on the map, use the current view, or place an exact size (km)
   at the map centre.
 - **Adjust the area on the map**: drag the ✥ handle in its middle to move it
-  (arrow keys nudge it when the handle is selected), drag a corner handle to
-  resize it around its centre (keeping the shape's proportions), or drag the
+  (arrow keys nudge it when the handle is selected), drag a resize handle to
+  resize it around its centre (keeping the shape's proportions; on large areas
+  the handles stay within reach of the centre instead of off-screen corners),
+  click the size label to type an exact area width (km) and print width (mm),
+  or drag the
   map itself: the area stays put on screen like a viewfinder and keeps its
   real size, so you slide the city under it (switchable).
 - **Best view** (default area size): picks the size and preset from the kind

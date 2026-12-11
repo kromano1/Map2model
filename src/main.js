@@ -281,8 +281,55 @@ function drawShape() {
   shapeLayer = L.polygon(shapeLatLngs(state.bbox, state.settings.shape), {
     color: tip.ok ? '#2f7d5b' : '#c0392b', weight: 2.5, fillOpacity: 0.07, dashArray: state.busy ? '6 6' : null,
   }).addTo(map);
-  shapeLayer.bindTooltip(tip.html, { permanent: true, direction: 'center', className: 'size-tip', opacity: 0.95, offset: [0, 46] });
+  shapeLayer.bindTooltip(tip.html, { permanent: true, direction: 'center', className: 'size-tip editable', opacity: 0.95, offset: [0, 46], interactive: true });
+  shapeLayer.getTooltip().on('click', openSizeEditor);
   updateHandles();
+}
+
+/** Click the size label: type the area width and the print width. */
+function openSizeEditor() {
+  if (!state.bbox) return;
+  const s = state.settings;
+  const { width } = bboxSizeMeters(state.bbox);
+  const form = document.createElement('form');
+  form.className = 'size-editor';
+  const field = (label, unit, value, attrs) => {
+    const l = document.createElement('label');
+    const input = Object.assign(document.createElement('input'), { type: 'number', value, ...attrs });
+    const u = document.createElement('span');
+    u.className = 'unit';
+    u.textContent = unit;
+    l.append(label, input, u);
+    form.append(l);
+    return input;
+  };
+  const km = field('Area width', 'km', +(width / 1000).toFixed(2), { min: 0.1, max: MAX_SIDE_KM, step: 0.01, required: true });
+  const mm = field('Print width', 'mm', s.widthMM, { min: 30, max: 500, step: 1, required: true });
+  const row = document.createElement('div');
+  row.className = 'row';
+  const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: 'Apply' });
+  const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Cancel' });
+  row.append(ok, cancel);
+  form.append(row);
+  const popup = L.popup({ className: 'size-popup', closeButton: false, autoPan: true, maxWidth: 260 })
+    .setLatLng(areaCentre(state.bbox)).setContent(form).openOn(map);
+  L.DomEvent.disableClickPropagation(form);
+  cancel.addEventListener('click', () => map.closePopup(popup));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const k = parseFloat(km.value), m = parseFloat(mm.value);
+    if (!(k >= 0.1 && k <= MAX_SIDE_KM) || !(m >= 30 && m <= 500)) return;
+    map.closePopup(popup);
+    if (m !== s.widthMM) {
+      s.widthMM = m;
+      // a typed print width wins over fitting to the printer bed
+      if (currentBed()) { s.fitBed = false; writeInput($('fitBed'), false); }
+      writeInput($('widthMM'), m);
+    }
+    const aspect = SHAPES[s.shape]?.aspect ?? 0.75;
+    setBBox(areaFromCentre(areaCentre(state.bbox), (k * 1000) / 2, ((k * 1000) / 2) * aspect));
+  });
+  setTimeout(() => { km.focus(); km.select(); }, 50);
 }
 
 /** Cheap redraw while something is being dragged; setBBox does the rest at the end. */
@@ -336,15 +383,20 @@ function makeHandles() {
   // resize: any corner, around the centre, keeping the shape's proportions
   handles.corners = ['nw', 'ne', 'se', 'sw'].map((corner) => {
     const h = mk(`resize ${corner}`, RESIZE_ICON, 'Drag to resize the area');
-    let centre = null;
-    h.on('dragstart', () => { centre = areaCentre(state.bbox); });
+    // the handle may sit anywhere on its diagonal (see updateHandles), so the
+    // new size is the old size scaled by how far it is now from the centre
+    let start = null;
+    h.on('dragstart', (e) => {
+      const centre = areaCentre(state.bbox);
+      const { width } = bboxSizeMeters(state.bbox);
+      const d0 = map.latLngToContainerPoint(e.target.getLatLng()).distanceTo(map.latLngToContainerPoint(centre));
+      start = { centre, halfW: width / 2, d0: Math.max(8, d0) };
+    });
     h.on('drag', (e) => {
-      const p = e.target.getLatLng();
       const aspect = SHAPES[state.settings.shape]?.aspect ?? 0.75;
-      const dx = Math.abs(p.lng - centre.lng) * M_PER_DEG * cosLat(centre.lat);
-      const dy = Math.abs(p.lat - centre.lat) * M_PER_DEG;
-      const halfW = Math.min(MAX_SIDE_KM * 500, Math.max(50, Math.max(dx, dy / aspect)));
-      previewArea(areaFromCentre(centre, halfW, halfW * aspect), { label: true });
+      const d = map.latLngToContainerPoint(e.target.getLatLng()).distanceTo(map.latLngToContainerPoint(start.centre));
+      const halfW = Math.min(MAX_SIDE_KM * 500, Math.max(50, start.halfW * (d / start.d0)));
+      previewArea(areaFromCentre(start.centre, halfW, halfW * aspect), { label: true });
     });
     h.on('dragend', () => setBBox(state.bbox));
     h.corner = corner;
@@ -361,9 +413,20 @@ function updateHandles() {
   const b = state.bbox;
   const dragging = (h) => h.dragging?._draggable?._moving;
   if (!dragging(handles.move)) handles.move.setLatLng(areaCentre(b));
+  // on the corners, but never more than HANDLE_REACH px from the centre, so
+  // they stay in view and within reach on large areas
+  const c = map.latLngToContainerPoint(areaCentre(b));
   const at = { nw: [b.north, b.west], ne: [b.north, b.east], se: [b.south, b.east], sw: [b.south, b.west] };
-  for (const h of handles.corners) if (!dragging(h)) h.setLatLng(at[h.corner]);
+  for (const h of handles.corners) {
+    if (dragging(h)) continue;
+    const p = map.latLngToContainerPoint(at[h.corner]);
+    const v = p.subtract(c);
+    const len = Math.hypot(v.x, v.y);
+    h.setLatLng(len > HANDLE_REACH ? map.containerPointToLatLng(c.add(v.multiplyBy(HANDLE_REACH / len))) : at[h.corner]);
+  }
 }
+const HANDLE_REACH = 132;
+map.on('zoomend', () => updateHandles());
 
 // Dragging the map moves the area with it, like a viewfinder: the outline
 // keeps its place on screen and its real size, so you slide the map under it.
