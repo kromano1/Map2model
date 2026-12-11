@@ -277,6 +277,41 @@ describe('full model + exporters', () => {
     expect(model.stats.widthMM).toBeCloseTo(76, 0);
   });
 
+  it('adds sea, piers, park paths and trees as closed solids', () => {
+    const f2 = {
+      ...features,
+      // coastline heading west -> east at y=0.35: sea to the south
+      coastline: [[lonlat(-0.2, 0.35), lonlat(0.5, 0.36)], [lonlat(0.5, 0.36), lonlat(1.2, 0.35)]],
+      piers: [{ line: [lonlat(0.3, 0.45), lonlat(0.3, 0.25)], widthM: 5 }],
+      pierAreas: [{ outer: sq(0.8, 0.28, 0.86, 0.4), holes: [] }],
+      trees: [{ pt: lonlat(0.05, 0.9) }, { pt: lonlat(0.75, 0.75), heightM: 20 }], // second is in the lake: skipped
+      treeRows: [{ line: [lonlat(0.2, 0.7), lonlat(0.5, 0.7)] }],
+      woods: [{ outer: sq(0.0, 0.6, 0.3, 0.95), holes: [] }],
+      green: [...features.green, { outer: sq(0.0, 0.6, 0.3, 0.95), holes: [] }],
+      roads: [...features.roads, { line: [lonlat(0.02, 0.62), lonlat(0.28, 0.93)], widthM: 2.5, kind: 'footway' }],
+    };
+    const model = buildModel({
+      bbox, cols, rows, features: f2, elevation,
+      settings: { widthMM: 60, cellMM: 1, layers: { ...layers, trees: true, parkPaths: true, piers: true, forestTrees: true } },
+    });
+    const ids = model.parts.map((p) => p.id);
+    expect(ids).toEqual(['terrain', 'green', 'water', 'roads', 'trees', 'buildings']);
+    for (const { id, mesh } of model.parts) {
+      expect(countBadEdges(mesh), id).toBe(0);
+      expect(signedVolume(mesh), id).toBeGreaterThan(0);
+    }
+    const c = model.stats.counts;
+    expect(c.sea).toBe(1);
+    expect(c.piers).toBe(2);
+    expect(c.parkPaths).toBe(1);
+    expect(c.trees).toBeGreaterThan(10); // forest fill + row + one mapped tree
+    // the sea is flat at sea level (elevation is >= 400 m here, so it sits at the base)
+    const water = model.parts.find((p) => p.id === 'water').mesh;
+    let top = -Infinity;
+    for (let i = 2; i < water.pos.length; i += 3) top = Math.max(top, water.pos[i]);
+    expect(top).toBeLessThan(model.stats.maxZ);
+  });
+
   it('adds elevation band parts and supports other shapes', () => {
     const model = run({ colorMode: 'bands', bandCount: 3, shape: 'circle' });
     const bands = model.parts.filter((p) => p.id.startsWith('band'));
@@ -356,5 +391,39 @@ describe('Overture merge', () => {
     expect(features.buildings.map((b) => b.heightM)).toEqual([42, 12, 8]);
     expect(features.buildings[0].heightFrom).toBe('overture');
     expect(features.buildings[2].heightGuessed).toBe(true);
+  });
+});
+
+describe('coastline', () => {
+  it('builds the sea on the right-hand side of the coastline', async () => {
+    const { seaPolygons } = await import('../src/geo/coastline.js');
+    const { signedArea } = await import('../src/geo/polygon.js');
+    const r = { minX: 0, minY: 0, maxX: 10, maxY: 10 };
+    // west -> east at y=4, split into two joined fragments: land north, sea south
+    const sea = seaPolygons([[[-1, 4], [5, 4]], [[5, 4], [11, 4]]], r);
+    expect(sea).toHaveLength(1);
+    expect(Math.abs(signedArea(sea[0].outer))).toBeCloseTo(40, 5);
+    // same line drawn east -> west: sea is the north side
+    const north = seaPolygons([[[11, 4], [-1, 4]]], r);
+    expect(Math.abs(signedArea(north[0].outer))).toBeCloseTo(60, 5);
+  });
+  it('handles a bay crossing a corner and islands', async () => {
+    const { seaPolygons } = await import('../src/geo/coastline.js');
+    const { signedArea } = await import('../src/geo/polygon.js');
+    const r = { minX: 0, minY: 0, maxX: 10, maxY: 10 };
+    // diagonal cutting off the north-east corner, heading south-east: the
+    // right-hand (sea) side is everything except that corner
+    const sea = seaPolygons([[[4, 11], [11, 4]]], r);
+    expect(sea).toHaveLength(1);
+    expect(Math.abs(signedArea(sea[0].outer))).toBeCloseTo(87.5, 5);
+    // heading north-west instead: the sea is the small corner (wraps past the NE corner)
+    const bay = seaPolygons([[[11, 4], [4, 11]]], r);
+    expect(Math.abs(signedArea(bay[0].outer))).toBeCloseTo(12.5, 5);
+    // only an island inside (CCW ring): everything else is sea
+    const isl = seaPolygons([[[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]], r);
+    expect(isl).toHaveLength(1);
+    expect(isl[0].holes).toHaveLength(1);
+    // incomplete data (coastline stops inside): no sea rather than a wrong one
+    expect(seaPolygons([[[-1, 4], [5, 4]]], r)).toEqual([]);
   });
 });

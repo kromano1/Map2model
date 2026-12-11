@@ -48,6 +48,11 @@ function fixture(q) {
   way({ natural: 'water', water: 'river' }, box(0.4, -0.05, 0.48, 1.05));
   way({ natural: 'beach' }, box(0.56, 0.5, 0.62, 0.6));
   way({ leisure: 'park' }, box(0.0, 0.9, 0.38, 1.0));
+  way({ natural: 'wood' }, box(0.0, 0.0, 0.12, 0.12));
+  way({ highway: 'footway' }, g([[lon(0.02), lat(0.93)], [lon(0.36), lat(0.97)]]));
+  way({ man_made: 'pier' }, g([[lon(0.62), lat(0.7)], [lon(0.75), lat(0.72)]]));
+  way({ natural: 'tree_row' }, g([[lon(0.05), lat(0.2)], [lon(0.05), lat(0.5)]]));
+  for (let k = 0; k < 8; k++) els.push({ type: 'node', id: id++, lon: lon(0.04 + k * 0.04), lat: lat(0.955), tags: { natural: 'tree' } });
   return { elements: els, q };
 }
 
@@ -108,7 +113,7 @@ try {
   const xml = strFromU8(unzipSync(m3.bytes)['3D/3dmodel.model']);
   const objects = [...xml.matchAll(/<object id="\d+" name="([^"]+)"/g)].map((m) => m[1]);
   console.log('3mf:', m3.name, objects.join(' | '));
-  for (const want of ['Terrain', 'Parks', 'Water', 'Roads', 'Buildings']) {
+  for (const want of ['Terrain', 'Parks', 'Water', 'Roads', 'Trees', 'Buildings']) {
     check(objects.some((o) => o.startsWith(want)), '3MF missing part ' + want);
   }
   const stl = await download(page, '#export-stl');

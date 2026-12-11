@@ -1,7 +1,7 @@
 // Assemble all printable parts from elevation, OSM features and GPX tracks.
 //
 // Layering (later parts sit on top of / win over earlier ones in a slicer):
-//   terrain (+ elevation bands) → sand → green → water → roads → rail →
+//   terrain (+ elevation bands) → sand → green → water → roads → rail → trees →
 //   buildings → gpx → frame → text
 // Area and line features are sunk slightly into the terrain, so the merged
 // STL is one connected body and each 3MF part is a closed solid.
@@ -13,7 +13,9 @@ import { PATH_CLASSES } from '../data/overpass.js';
 import { MeshBuf, Surface } from './meshbuf.js';
 import { buildCellParts, rasterizeRings, NO_CLASS } from './cells.js';
 import { addDrapedSolid } from './drape.js';
-import { addRibbon, addJoint, splitAtSharpTurns } from './solids.js';
+import { addRibbon, addJoint, addPrism, splitAtSharpTurns } from './solids.js';
+import { addTree, scatterInPolygons, pointsAlong, polygonsArea } from './trees.js';
+import { seaPolygons } from '../geo/coastline.js';
 import { addBuilding, defaultRoofHeightM } from './building.js';
 import { addFrame, addFrameDetails } from './frame.js';
 
@@ -35,6 +37,11 @@ export const DEFAULTS = {
   greenHeightMM: 0.3,
   sandHeightMM: 0.15,
   waterRecessMM: 0.4,
+  waterWaves: true,
+  waveMM: 0.18,
+  treeScale: 1,
+  minTreeMM: 1.0,
+  maxTrees: 9000,
   colorMode: 'single', // 'single' | 'bands'
   bandCount: 4,
   gpxWidthMM: 1.2,
@@ -44,7 +51,7 @@ export const DEFAULTS = {
 
 export const PART_LABELS = {
   terrain: 'Terrain', sand: 'Sand & beach', green: 'Parks & forest', water: 'Water', roads: 'Roads',
-  rail: 'Railways', buildings: 'Buildings', gpx: 'GPX route', frame: 'Frame', text: 'Frame text',
+  rail: 'Railways', trees: 'Trees', buildings: 'Buildings', gpx: 'GPX route', frame: 'Frame', text: 'Frame text',
 };
 
 const SINK = 0.4; // how far features reach into the terrain (mm)
@@ -85,6 +92,26 @@ export function autoExaggeration(reliefM, mmPerM, widthMM) {
   const relief1x = reliefM * mmPerM;
   if (relief1x < 1e-6) return 1;
   return Math.round(Math.min(4, Math.max(1, (0.1 * widthMM) / relief1x)) * 10) / 10;
+}
+
+/** Fast point-in-polygons test (bounding boxes first). */
+function makePolygonTest(polys) {
+  const boxes = polys.map((p) => {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of p.outer) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    }
+    return [minX, minY, maxX, maxY];
+  });
+  return ([x, y]) => {
+    for (let i = 0; i < polys.length; i++) {
+      const b = boxes[i];
+      if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
+      if (pointInRing([x, y], polys[i].outer) && !polys[i].holes.some((h) => pointInRing([x, y], h))) return true;
+    }
+    return false;
+  };
 }
 
 function percentile(values, p) {
@@ -137,12 +164,30 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
   onProgress('Preparing map features', 0.1);
   const toMM = (pts) => pts.map(([lon, lat]) => proj.toMM(lon, lat));
   const areaToMM = (list) => clipPolygons(list.map((p) => ({ outer: toMM(p.outer), holes: (p.holes ?? []).map(toMM) })), outline.ring);
-  const water = features && layers.water ? unionPolygons(areaToMM(features.water)) : [];
-  const green = features && layers.green ? subtractPolygons(unionPolygons(areaToMM(features.green)), water) : [];
-  const sand = features && layers.sand ? subtractPolygons(unionPolygons(areaToMM(features.sand ?? [])), [...water, ...green]) : [];
+  // the sea comes from coastline ways (OSM has no sea polygons)
+  let sea = [];
+  if (features && layers.water && features.coastline?.length) {
+    const m = 1e-7;
+    const seaLL = seaPolygons(features.coastline, { minX: bbox.west - m, minY: bbox.south - m, maxX: bbox.east + m, maxY: bbox.north + m });
+    sea = unionPolygons(areaToMM(seaLL));
+  }
+  const water = features && layers.water ? subtractPolygons(unionPolygons(areaToMM(features.water)), sea) : [];
+  const allWater = [...sea, ...water];
+  const green = features && layers.green ? subtractPolygons(unionPolygons(areaToMM(features.green)), allWater) : [];
+  const sand = features && layers.sand ? subtractPolygons(unionPolygons(areaToMM(features.sand ?? [])), [...allWater, ...green]) : [];
+
+  // gentle ripples on water surfaces, in [0,1]
+  const waveAmp = s.waterWaves ? s.waveMM : 0;
+  const wave = (x, y) => {
+    const k = (2 * Math.PI) / 2.6;
+    return 0.5 + 0.25 * Math.sin(k * (x * 0.94 + y * 0.34)) + 0.25 * Math.sin(k * 1.37 * (-x * 0.42 + y * 0.91) + 1.3);
+  };
 
   // --- lakes: flat surface a little below the shore --------------------------
   const lakes = [];
+  const seaTop = Math.max(s.baseMM * 0.5, s.baseMM + (elev ? Math.max(0, -minE) * mm * exaggeration : 0) - s.waterRecessMM);
+  for (const w of sea) lakes.push({ poly: w, flat: true, top: seaTop, sea: true });
+  counts.sea = sea.length;
   for (const w of water) {
     const hs = w.outer.map(([x, y]) => surface.heightAt(x, y));
     const relief = Math.max(...hs) - Math.min(...hs);
@@ -162,7 +207,7 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
         const pt = [surface.nodeX(i), surface.nodeY(j)];
         if (!pointInRing(pt, l.poly.outer) || l.poly.holes.some((h) => pointInRing(pt, h))) continue;
         const n = j * (cols + 1) + i;
-        z2[n] = Math.max(0.2, Math.min(z2[n], l.top - 0.15));
+        z2[n] = Math.max(0.2, Math.min(z2[n], l.top - waveAmp - 0.15));
       }
     }
     surface = new Surface(z2, cols, rows, W, H);
@@ -196,7 +241,7 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
     // remove speckles: two passes of a 3x3 majority filter
     for (let pass = 0; pass < 2; pass++) majorityFilter(classes, cols, rows, nb);
     // cells under water, greenery or sand keep those colours
-    for (const p of [...water, ...green, ...sand]) {
+    for (const p of [...allWater, ...green, ...sand]) {
       rasterizeRings([p.outer, ...p.holes], surface, (i, j) => { classes[j * cols + i] = NO_CLASS; });
     }
     for (let c = 0; c < classes.length; c++) classes[c] = classes[c] === NO_CLASS || classes[c] === 0 ? NO_CLASS : classes[c] - 1;
@@ -221,7 +266,9 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
   const waterMesh = new MeshBuf();
   counts.water = 0;
   for (const l of lakes) {
-    const top = l.flat ? () => l.top : (x, y) => ground(x, y) + 0.08;
+    const top = l.flat
+      ? (waveAmp ? (x, y) => l.top - waveAmp * wave(x, y) : () => l.top)
+      : (x, y) => ground(x, y) + 0.08 + waveAmp * wave(x, y);
     const bottom = (x, y) => Math.min(ground(x, y) - SINK, top(x, y) - 0.3);
     if (addDrapedSolid(waterMesh, l.poly, surface, top, bottom)) counts.water++;
   }
@@ -262,6 +309,17 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
     }
     return n;
   };
+  const ribbonsMM = (mesh, ptsMM, widthMM, heightMM) => {
+    let n = 0;
+    for (const piece of outline.clipLine(ptsMM, widthMM / 2 + 0.3)) {
+      const pts = dedupeLine(piece, 1e-4);
+      if (pts.length < 2) continue;
+      for (const part of splitAtSharpTurns(pts, 55)) addRibbon(mesh, part, widthMM, (i, x, y) => ground(x, y) + heightMM, (i, x, y) => ground(x, y) - SINK);
+      for (const c of [pts[0], pts[pts.length - 1]]) addJoint(mesh, c, widthMM, ground(c[0], c[1]) + heightMM, ground(c[0], c[1]) - SINK);
+      n++;
+    }
+    return n;
+  };
   const lineWidth = (m) => Math.max(s.minRoadMM, m * mm * s.roadScale);
   if (features && layers.water) {
     counts.waterways = 0;
@@ -279,9 +337,99 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
       counts.roads += ribbons(roadMesh, r.line, lineWidth(r.widthM), s.roadHeightMM, { bridge: r.bridge });
     }
     if (layers.rail) for (const r of features.rail) counts.rail += ribbons(railMesh, r.line, lineWidth(r.widthM), s.roadHeightMM * 0.8, { bridge: r.bridge });
+
+    // footpaths through parks, even when footpaths are off elsewhere
+    counts.parkPaths = 0;
+    if (!layers.paths && layers.parkPaths && green.length) {
+      const inGreen = makePolygonTest(green);
+      const pathW = Math.max(0.4, s.minRoadMM * 0.7);
+      const pathH = Math.max(s.roadHeightMM * 0.6, s.greenHeightMM + 0.15);
+      for (const r of features.roads) {
+        if (!PATH_CLASSES.has(r.kind) || r.kind === 'track') continue;
+        const pts = densifyLine(dedupeLine(toMM(r.line), 1e-4), step);
+        let run = [];
+        const flush = () => {
+          if (run.length >= 2) counts.parkPaths += ribbonsMM(roadMesh, run, Math.max(pathW, r.widthM * mm * s.roadScale), pathH);
+          run = [];
+        };
+        for (let i = 0; i < pts.length; i++) {
+          if (inGreen(pts[i])) run.push(pts[i]);
+          else { if (run.length) run.push(pts[i]); flush(); }
+        }
+        flush();
+      }
+    }
+
+    // piers, breakwaters and groynes: flat decks just above the water/shore
+    counts.piers = 0;
+    if (layers.water && layers.piers !== false) {
+      for (const p of areaToMM(features.pierAreas ?? [])) {
+        let lo = Infinity, hi = -Infinity;
+        for (const [x, y] of p.outer) { const g = ground(x, y); lo = Math.min(lo, g); hi = Math.max(hi, g); }
+        const deckTop = Math.max(hi, seaTop + waveAmp) + Math.max(0.3, s.roadHeightMM);
+        if (addPrism(roadMesh, p.outer, p.holes, lo - SINK, deckTop)) counts.piers++;
+      }
+      for (const pr of features.piers ?? []) {
+        for (const piece of outline.clipLine(dedupeLine(toMM(pr.line), 1e-4), 0.5)) {
+          const pts = dedupeLine(densifyLine(piece, step), 1e-4);
+          if (pts.length < 2) continue;
+          let hi = -Infinity;
+          for (const [x, y] of pts) hi = Math.max(hi, ground(x, y));
+          const deckTop = Math.max(hi, seaTop + waveAmp) + Math.max(0.3, s.roadHeightMM);
+          const w = Math.max(s.minRoadMM, pr.widthM * mm * s.roadScale);
+          for (const part of splitAtSharpTurns(pts, 55)) addRibbon(roadMesh, part, w, () => deckTop, (i, x, y) => ground(x, y) - SINK);
+          for (const c of [pts[0], pts[pts.length - 1]]) addJoint(roadMesh, c, w, deckTop, ground(c[0], c[1]) - SINK);
+          counts.piers++;
+        }
+      }
+    }
   }
   add('roads', PART_LABELS.roads, roadMesh);
   add('rail', PART_LABELS.rail, railMesh);
+
+  // --- trees -----------------------------------------------------------------
+  const treeMesh = new MeshBuf();
+  counts.trees = 0;
+  if (features && layers.trees) {
+    onProgress('Planting trees', 0.6);
+    const k = mm * s.buildingScale;
+    const size = (crownM, heightM) => {
+      const r = Math.max(s.minTreeMM / 2, ((crownM ?? 7) * mm * s.treeScale) / 2);
+      return [r, Math.max(r * 2.3, (heightM ?? 11) * k * s.treeScale)];
+    };
+    const wet = makePolygonTest(allWater);
+    const inside = (p) => outline.contains(p, s.minTreeMM / 2) && !wet(p);
+    const plant = [];
+    for (const t of features.trees ?? []) {
+      const p = proj.toMM(t.pt[0], t.pt[1]);
+      if (inside(p)) plant.push([p[0], p[1], ...size(t.crownM, t.heightM)]);
+    }
+    for (const row of features.treeRows ?? []) {
+      const [r, h] = size(null, row.heightM);
+      for (const p of pointsAlong(toMM(row.line), r * 2.2)) if (inside(p)) plant.push([p[0], p[1], r, h]);
+    }
+    if (layers.forestTrees !== false && features.woods?.length) {
+      const woods = subtractPolygons(unionPolygons(areaToMM(features.woods)), allWater);
+      const [r, h] = size(null, null);
+      let spacing = Math.max(r * 2.3, s.minTreeMM * 1.15);
+      const room = Math.max(0, s.maxTrees - plant.length);
+      const area = polygonsArea(woods, ringArea);
+      if (area / (spacing * spacing) > room) spacing = Math.sqrt(area / Math.max(1, room));
+      for (const [x, y, rnd] of scatterInPolygons(woods, spacing)) {
+        if (!inside([x, y])) continue;
+        const f = 0.8 + 0.4 * rnd;
+        plant.push([x, y, r * f, h * f]);
+      }
+    }
+    if (plant.length > s.maxTrees) plant.length = s.maxTrees;
+    const greenTop = green.length ? makePolygonTest(green) : () => false;
+    for (const [x, y, r, h] of plant) {
+      const g = ground(x, y) + (greenTop([x, y]) ? s.greenHeightMM : 0);
+      addTree(treeMesh, x, y, ground(x, y) - SINK, g, r, h, x * 7.13 + y * 3.71);
+      counts.trees++;
+    }
+  }
+  add('trees', PART_LABELS.trees, treeMesh);
 
   // --- buildings -------------------------------------------------------------
   onProgress('Raising buildings', 0.65);

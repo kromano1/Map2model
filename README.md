@@ -8,7 +8,9 @@ locally.
 
 ![Downtown Boston from live OpenStreetMap + Overture data](docs/boston.png)
 
-![Beacon Hill close-up with the State House dome](docs/beacon-hill.png)
+![Beacon Hill and Boston Common: trees, park paths, the State House dome](docs/beacon-hill.png)
+
+![Boston waterfront: sea from the coastline, wave texture, piers](docs/boston-harbor.png)
 
 ![City model with roofs, river, bridge and lake](docs/preview.png)
 
@@ -58,6 +60,15 @@ locally.
 - **Railways**, **water** (lakes flattened to one level slightly below the
   shore, rivers following the terrain), **parks and forest**, and **sand and
   beaches**.
+- **Sea**: built from OSM coastline ways (OSM has no sea polygons), flat at sea
+  level, with islands as holes.
+- **Water detail**: an optional wave texture on lakes, rivers and the sea, and
+  **piers, docks, breakwaters and groynes** as decks just above the water.
+- **Park detail**: footpaths through parks (even with footpaths off elsewhere,
+  so streets don't fill with sidewalks), and a **Trees** part with
+  individually mapped trees (`natural=tree`, using `height` and
+  `diameter_crown`), tree rows, and forests filled with trees. A cap on the
+  tree count keeps big forests printable.
 - Water, greenery and sand have **exact edges**: they follow the OSM polygon,
   not the grid.
 - **GPX routes** embossed as their own part.

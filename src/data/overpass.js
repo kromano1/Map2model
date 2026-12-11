@@ -52,7 +52,14 @@ export function buildQuery(bbox, layers) {
       `way["waterway"="riverbank"]${b};`,
       `relation["waterway"="riverbank"]${b};`,
       `way["waterway"~"^(river|canal|stream)$"]${b};`,
+      `way["natural"="coastline"]${b};`,
+      `way["man_made"~"^(pier|breakwater|groyne)$"]${b};`,
+      `relation["man_made"="pier"]${b};`,
     );
+  }
+  if (layers.trees) {
+    q.push(`node["natural"="tree"]${b};`, `way["natural"="tree_row"]${b};`);
+    if (!layers.green) q.push(`way["natural"="wood"]${b};`, `way["landuse"="forest"]${b};`, `relation["type"="multipolygon"]["natural"="wood"]${b};`, `relation["type"="multipolygon"]["landuse"="forest"]${b};`);
   }
   if (layers.green) {
     q.push(
@@ -170,14 +177,43 @@ export function roofInfo(t) {
 const isUnderground = (t) =>
   t.tunnel === 'yes' || t.tunnel === 'building_passage' || t.covered === 'yes' || (num(t.layer) ?? 0) < 0;
 
+const samePt = (a, b) => a && b && a.lon === b.lon && a.lat === b.lat;
+
 /**
  * Turn Overpass JSON into plain feature lists (coordinates in [lon, lat]).
  */
 export function parseOverpass(json, { defaultBuildingHeightM = 10 } = {}) {
-  const out = { buildings: [], buildingParts: [], roads: [], rail: [], water: [], waterways: [], green: [], sand: [] };
+  const out = {
+    buildings: [], buildingParts: [], roads: [], rail: [], water: [], waterways: [], green: [], sand: [],
+    coastline: [], piers: [], pierAreas: [], trees: [], treeRows: [], woods: [],
+  };
   for (const el of json?.elements ?? []) {
     const t = el.tags ?? {};
     const polys = () => (el.type === 'relation' ? relationPolygons(el) : [wayPolygon(el)].filter(Boolean));
+
+    if (el.type === 'node') {
+      if (t.natural === 'tree' && el.lon != null) {
+        out.trees.push({ pt: [el.lon, el.lat], heightM: num(t.height), crownM: num(t.diameter_crown) });
+      }
+      continue;
+    }
+    if (el.type === 'way' && t.natural === 'coastline') {
+      out.coastline.push(geomToPts(el.geometry));
+      continue;
+    }
+    if (el.type === 'way' && t.natural === 'tree_row') {
+      out.treeRows.push({ line: geomToPts(el.geometry), heightM: num(t.height) });
+      continue;
+    }
+    if (/^(pier|breakwater|groyne)$/.test(t.man_made ?? '')) {
+      const closed = el.type === 'way' && el.geometry?.length > 3 && samePt(el.geometry[0], el.geometry[el.geometry.length - 1]);
+      if (el.type === 'relation' || (closed && t.area !== 'no')) out.pierAreas.push(...polys());
+      else if (el.type === 'way') {
+        const w = num(t.width);
+        out.piers.push({ line: geomToPts(el.geometry), widthM: w != null && w > 0 && w < 80 ? w : t.man_made === 'pier' ? 5 : 4 });
+      }
+      continue;
+    }
 
     const isPart = t['building:part'] && t['building:part'] !== 'no';
     if ((t.building && t.building !== 'no') || isPart) {
@@ -225,7 +261,9 @@ export function parseOverpass(json, { defaultBuildingHeightM = 10 } = {}) {
       new RegExp(`^(${GREEN_LEISURE})$`).test(t.leisure ?? '') ||
       new RegExp(`^(${GREEN_NATURAL})$`).test(t.natural ?? '')
     ) {
-      out.green.push(...polys());
+      const ps = polys();
+      out.green.push(...ps);
+      if (t.natural === 'wood' || t.landuse === 'forest') out.woods.push(...ps);
     }
   }
   return out;

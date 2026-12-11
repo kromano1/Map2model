@@ -45,12 +45,30 @@ const LAYERS = [
   { id: 'rail', label: 'Railways', on: false, hint: 'Rail, tram, subway (above ground) and funiculars.' },
   {
     id: 'water', label: 'Water', on: true,
-    hint: 'Lakes are flattened to one level; rivers follow the terrain.',
-    options: [{ key: 'waterRecessMM', label: 'Lake below shore', unit: 'mm', min: 0, max: 3, step: 0.1 }],
+    hint: 'Lakes and the sea (from OSM coastlines) are flattened to one level; rivers follow the terrain.',
+    options: [
+      { key: 'waterRecessMM', label: 'Lake below shore', unit: 'mm', min: 0, max: 3, step: 0.1 },
+      { flag: 'waterWaves', label: 'Wave texture on the water' },
+      { key: 'waveMM', label: 'Wave height', unit: 'mm', min: 0.05, max: 1, step: 0.01 },
+      { layer: 'piers', label: 'Piers, docks & breakwaters' },
+    ],
   },
   {
     id: 'green', label: 'Parks & forest', on: true,
-    options: [{ key: 'greenHeightMM', label: 'Raised by', unit: 'mm', min: 0.05, max: 3, step: 0.05 }],
+    options: [
+      { key: 'greenHeightMM', label: 'Raised by', unit: 'mm', min: 0.05, max: 3, step: 0.05 },
+      { layer: 'parkPaths', label: 'Footpaths through parks' },
+    ],
+  },
+  {
+    id: 'trees', label: 'Trees', on: true,
+    hint: 'Individually mapped trees and tree rows, and forests filled with trees.',
+    options: [
+      { key: 'treeScale', label: 'Size', unit: '×', min: 0.3, max: 5, step: 0.1 },
+      { key: 'minTreeMM', label: 'Minimum width', unit: 'mm', min: 0.4, max: 5, step: 0.1 },
+      { key: 'maxTrees', label: 'At most', unit: 'trees', min: 0, max: 30000, step: 500 },
+      { layer: 'forestTrees', label: 'Fill forests with trees' },
+    ],
   },
   {
     id: 'sand', label: 'Sand & beaches', on: false,
@@ -60,7 +78,7 @@ const LAYERS = [
 
 const DEFAULT_COLORS = {
   terrain: '#d8ccb0', sand: '#e6d39d', green: '#6aa35a', water: '#3f86c6', roads: '#4a4f55', rail: '#7b5a44',
-  buildings: '#f2f0ea', gpx: '#e0532f', frame: '#2f3a35', text: '#f4f1e8',
+  buildings: '#f2f0ea', trees: '#3f7a3a', gpx: '#e0532f', frame: '#2f3a35', text: '#f4f1e8',
 };
 const DEFAULT_BANDS = ['#a9bf84', '#d4c992', '#c19d6c', '#8f857a', '#c9c6c0', '#f7f7f5'];
 
@@ -69,17 +87,17 @@ function defaultSettings() {
     ...structuredClone(DEFAULTS),
     elevation: true,
     elevationSource: 'auto',
-    layers: { roofs: true, overtureHeights: true, overtureExtra: true, paths: false, ...Object.fromEntries(LAYERS.map((l) => [l.id, l.on])) },
+    layers: { roofs: true, overtureHeights: true, overtureExtra: true, paths: false, parkPaths: true, piers: true, forestTrees: true, ...Object.fromEntries(LAYERS.map((l) => [l.id, l.on])) },
     colors: { ...DEFAULT_COLORS },
     bandColors: [...DEFAULT_BANDS],
   };
 }
 
 const PRESETS = {
-  city: { cellMM: 0.35, buildingScale: 1.5, minBuildingMM: 0.8, colorMode: 'single', smoothing: 1, layers: { buildings: true, roofs: true, roads: true, paths: false, rail: false, water: true, green: true, sand: false }, hintKm: 1.5 },
-  town: { cellMM: 0.5, buildingScale: 2.5, minBuildingMM: 0.6, roadScale: 0.8, colorMode: 'single', smoothing: 1, layers: { buildings: true, roofs: false, roads: true, paths: false, rail: true, water: true, green: true, sand: false }, hintKm: 5 },
-  landscape: { cellMM: 0.5, colorMode: 'single', smoothing: 1, minRoadMM: 0.5, layers: { buildings: false, roads: true, paths: false, rail: false, water: true, green: true, sand: true }, hintKm: 10 },
-  mountain: { cellMM: 0.5, colorMode: 'bands', bandCount: 5, smoothing: 1, autoExaggeration: true, layers: { buildings: false, roads: false, paths: false, rail: false, water: true, green: false, sand: false }, frame: { enabled: true, scaleBar: true, northArrow: true }, hintKm: 20 },
+  city: { cellMM: 0.35, buildingScale: 1.5, minBuildingMM: 0.8, colorMode: 'single', smoothing: 1, layers: { buildings: true, roofs: true, roads: true, paths: false, rail: false, water: true, green: true, sand: false, trees: true }, hintKm: 1.5 },
+  town: { cellMM: 0.5, buildingScale: 2.5, minBuildingMM: 0.6, roadScale: 0.8, colorMode: 'single', smoothing: 1, layers: { buildings: true, roofs: false, roads: true, paths: false, rail: true, water: true, green: true, sand: false, trees: true }, hintKm: 5 },
+  landscape: { cellMM: 0.5, colorMode: 'single', smoothing: 1, minRoadMM: 0.5, layers: { buildings: false, roads: true, paths: false, rail: false, water: true, green: true, sand: true, trees: true }, hintKm: 10 },
+  mountain: { cellMM: 0.5, colorMode: 'bands', bandCount: 5, smoothing: 1, autoExaggeration: true, layers: { buildings: false, roads: false, paths: false, rail: false, water: true, green: false, sand: false, trees: false }, frame: { enabled: true, scaleBar: true, northArrow: true }, hintKm: 20 },
 };
 
 const state = {
@@ -420,7 +438,13 @@ function renderLayers() {
       body.className = 'body';
       if (l.hint) body.insertAdjacentHTML('beforeend', `<p class="hint">${l.hint}</p>`);
       for (const o of l.options ?? []) {
-        if (o.layer) {
+        if (o.flag) {
+          const lab = document.createElement('label');
+          lab.className = 'switch';
+          lab.innerHTML = `<input type="checkbox" ${s[o.flag] ? 'checked' : ''} /><span></span>${o.label}`;
+          lab.querySelector('input').addEventListener('change', (e) => { s[o.flag] = e.target.checked; });
+          body.appendChild(lab);
+        } else if (o.layer) {
           const lab = document.createElement('label');
           lab.className = 'switch';
           lab.innerHTML = `<input type="checkbox" ${s.layers[o.layer] ? 'checked' : ''} /><span></span>${o.label}`;
@@ -607,7 +631,7 @@ async function generate() {
     }
 
     let features = null;
-    const query = buildQuery(bbox, { ...s.layers, roofs: undefined, overtureHeights: undefined, overtureExtra: undefined });
+    const query = buildQuery(bbox, { ...s.layers, roofs: undefined, overtureHeights: undefined, overtureExtra: undefined, parkPaths: undefined, piers: undefined, forestTrees: undefined });
     if (query) {
       const key = `${bboxKey}|${query}`;
       if (cache.features?.key === key) features = cache.features.data;
@@ -729,8 +753,9 @@ function renderStats() {
     }
   }
   if (c.roads) rows.push(['Roads', c.roads.toLocaleString()]);
-  if (c.water || c.waterways) rows.push(['Water', `${c.water ?? 0} areas, ${c.waterways ?? 0} rivers`]);
-  if (c.green) rows.push(['Green areas', c.green.toLocaleString()]);
+  if (c.water || c.waterways) rows.push(['Water', `${c.water ?? 0} area${c.water === 1 ? '' : 's'}, ${c.waterways ?? 0} river${c.waterways === 1 ? '' : 's'}${c.sea ? ', sea' : ''}${c.piers ? `, ${c.piers} pier${c.piers === 1 ? '' : 's'}` : ''}`]);
+  if (c.green) rows.push(['Green areas', `${c.green.toLocaleString()}${c.parkPaths ? ` · ${c.parkPaths.toLocaleString()} path${c.parkPaths === 1 ? '' : 's'}` : ''}`]);
+  if (c.trees) rows.push(['Trees', c.trees.toLocaleString()]);
   rows.push(['Triangles', stats.triangles.toLocaleString()]);
   const el = $('stats');
   el.hidden = false;
