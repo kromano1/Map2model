@@ -22,7 +22,12 @@ locally.
 - Presets: City block, Town overview, Landscape, Mountain.
 
 **Terrain**
-- Real elevation from free tiles (Terrain Tiles on AWS, or Mapterhorn).
+- Real elevation from free tiles ([before/after](docs/terrain-30m-vs-auto.png)). **Auto** (default) picks the sharpest data
+  for each part of the area from Mapterhorn: about 1–2 m national LiDAR
+  terrain in much of Europe, the US, Japan and more (sub-metre in
+  Switzerland), and global 30 m data elsewhere. If Mapterhorn can't be
+  reached, it falls back to Terrain Tiles on AWS. The stats panel shows which
+  resolution the model got.
 - Automatic or manual vertical exaggeration, and optional smoothing of noisy
   elevation data.
 - Colour modes: single colour, or 2–6 **elevation bands** (each band is its own
@@ -69,7 +74,7 @@ locally.
 | Base map | `tile.openstreetmap.org` | [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/) |
 | Features | Public Overpass API (`overpass-api.de`, with fallbacks) | ODbL, © OpenStreetMap contributors |
 | Search | Nominatim | [Usage policy](https://operations.osmfoundation.org/policies/nominatim/): max 1 req/s, search on submit only |
-| Elevation | [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (Mapzen/Tilezen), or [Mapterhorn](https://mapterhorn.com) | Attribution required (shown in the app and written into 3MF metadata) |
+| Elevation | [Mapterhorn](https://mapterhorn.com) (national LiDAR/DEMs plus Copernicus GLO-30), with [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (Mapzen/Tilezen) as fallback | Attribution required (shown in the app and written into 3MF metadata) |
 
 To stay friendly to these shared services, the app sends one Overpass query
 per new area (settings changes reuse it) and only loads map layers for areas

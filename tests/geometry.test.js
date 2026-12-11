@@ -288,3 +288,17 @@ describe('frame text', async () => {
     expect(printableText('São Paulo – Ørsted')).toMatch(/^Sao Paulo .*Orsted$/);
   });
 });
+
+describe('elevation level fallback', () => {
+  it('uses the finest level where it exists and the parent tile elsewhere', async () => {
+    const { sampleLevels } = await import('../src/data/elevation.js');
+    const tile = (v) => ({ size: 4, heights: new Float32Array(16).fill(v) });
+    // z1: only tile 0/0 is high-res; z0 covers the world.
+    const levels = [
+      { z: 1, tiles: new Map([['0/0', tile(100)]]) },
+      { z: 0, tiles: new Map([['0/0', tile(5)]]) },
+    ];
+    expect(sampleLevels(levels, 4, -90, 45)).toEqual({ v: 100, k: 0 }); // north-west quadrant
+    expect(sampleLevels(levels, 4, 90, -45)).toEqual({ v: 5, k: 1 }); // south-east falls back
+  });
+});

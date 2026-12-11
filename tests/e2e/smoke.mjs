@@ -96,6 +96,7 @@ try {
   await page.screenshot({ path: `${outDir}/1-map.png` });
   await generateAndWait(page);
   console.log('stats:', (await page.textContent('#stats')).replace(/\s+/g, ' '));
+  if (!/Terrain data/.test(await page.textContent('#stats'))) throw new Error('missing terrain data row');
   await page.screenshot({ path: `${outDir}/2-city.png` });
   await page.click('#cam-top');
   await page.waitForTimeout(800);

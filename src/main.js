@@ -65,7 +65,7 @@ function defaultSettings() {
   return {
     ...structuredClone(DEFAULTS),
     elevation: true,
-    elevationSource: 'aws',
+    elevationSource: 'auto',
     layers: { roofs: true, paths: false, ...Object.fromEntries(LAYERS.map((l) => [l.id, l.on])) },
     colors: { ...DEFAULT_COLORS },
     bandColors: [...DEFAULT_BANDS],
@@ -599,7 +599,7 @@ async function generate() {
           onProgress: (f) => setProgress(f * 0.3, 'Downloading elevation tiles'),
         });
         elevation = res.grid;
-        cache.elevation = { key, grid: elevation };
+        cache.elevation = { key, grid: elevation, info: res };
       }
     }
 
@@ -654,6 +654,22 @@ function coloredParts() {
   return state.result.parts.map((p) => ({ ...p, color: partColor(p) }));
 }
 
+function fmtM(m) {
+  return m < 10 ? `${m.toFixed(1)} m` : `${Math.round(m)} m`;
+}
+
+/** e.g. "0.9 m (LiDAR-class) · model grid 2.4 m" */
+function describeElevation(info) {
+  const res = info.resolutionM;
+  // Mapterhorn only serves high zooms where real high-resolution data exists;
+  // AWS tiles go to zoom 15 everywhere, upsampled from ~30 m in most countries.
+  if (!info.source.url(0, 0, 0).includes('mapterhorn')) return `${fmtM(res)} tiles (often ~30 m source) · grid ${fmtM(info.gridSpacingM)}`;
+  const kind = res <= 2 ? 'LiDAR-class' : res <= 12 ? 'high-res' : 'global';
+  let txt = `${fmtM(res)} ${kind} · grid ${fmtM(info.gridSpacingM)}`;
+  if (info.finestM < res * 0.9 && info.finestShare > 0.02) txt += ` · ${Math.round(info.finestShare * 100)}% at ${fmtM(info.finestM)}`;
+  return txt;
+}
+
 function renderStats() {
   const { stats } = state.result;
   const c = stats.counts;
@@ -664,6 +680,8 @@ function renderStats() {
   if (stats.elevationRange) {
     rows.push(['Elevation', `${Math.round(stats.elevationRange[0])} – ${Math.round(stats.elevationRange[1])} m`]);
     rows.push(['Exaggeration', `${stats.exaggeration}×`]);
+    const info = state.cache.elevation?.info;
+    if (info) rows.push(['Terrain data', describeElevation(info)]);
   }
   if (c.buildings) rows.push(['Buildings', `${c.buildings.toLocaleString()}${c.roofs ? ` (${c.roofs.toLocaleString()} roofs)` : ''}`]);
   if (c.roads) rows.push(['Roads', c.roads.toLocaleString()]);
