@@ -84,6 +84,8 @@ try {
   page.on('console', (m) => m.type() === 'error' && console.log('browser error:', m.text()));
   page.on('pageerror', (e) => { console.error('pageerror', e); failed = true; });
   let overpassCalls = 0;
+  // Overture is optional: with it unreachable the model must still build.
+  await page.route(/overturemaps/, (route) => route.abort());
   await page.route(/overpass|interpreter/, (route) => {
     overpassCalls++;
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fixture()) });

@@ -186,15 +186,45 @@ describe('outline', () => {
 });
 
 describe('buildings', () => {
-  for (const shape of ['flat', 'gabled', 'hipped', 'pyramidal']) {
-    it(`${shape} roof is a closed solid`, () => {
-      const m = new MeshBuf();
-      const built = addBuilding(m, { outer: [[0, 0], [6, 0], [6, 3], [0, 3]], holes: [] }, 0, 4, 6, shape);
-      expect(built).toBe(shape);
-      expect(countBadEdges(m)).toBe(0);
-      expect(signedVolume(m)).toBeGreaterThanOrEqual(6 * 3 * 4 - 1e-6);
-    });
+  for (const shape of ['flat', 'skillion', 'gabled', 'saltbox', 'gambrel', 'round', 'hipped', 'pyramidal', 'dome', 'onion']) {
+    for (const across of [false, true]) {
+      it(`${shape} roof${across ? ' (across)' : ''} is a closed solid, both ring orientations`, () => {
+        for (const outer of [[[0, 0], [6, 0], [6, 3], [0, 3]], [[0, 3], [6, 3], [6, 0], [0, 0]]]) {
+          const m = new MeshBuf();
+          const built = addBuilding(m, { outer, holes: [] }, 0, 4, 6, shape, { across, direction: across ? 90 : null });
+          expect(built).toBe(shape);
+          expect(countBadEdges(m)).toBe(0);
+          expect(signedVolume(m)).toBeGreaterThanOrEqual(6 * 3 * 4 - 1e-6);
+          if (shape !== 'flat') expect(signedVolume(m)).toBeGreaterThan(6 * 3 * 4 + 1);
+        }
+      });
+    }
   }
+  it('skillion follows roof:direction and keeps courtyard holes', () => {
+    const m = new MeshBuf();
+    const outer = [[0, 0], [10, 0], [10, 10], [0, 10]];
+    const hole = [[4, 4], [4, 6], [6, 6], [6, 4]];
+    expect(addBuilding(m, { outer, holes: [hole] }, 0, 3, 5, 'skillion', { direction: 90 })).toBe('skillion');
+    expect(countBadEdges(m)).toBe(0);
+    // slopes down towards the east: highest vertices on the west side
+    let zw = 0, ze = 0;
+    for (let i = 0; i < m.pos.length; i += 3) {
+      if (m.pos[i] === 0) zw = Math.max(zw, m.pos[i + 2]);
+      if (m.pos[i] === 10) ze = Math.max(ze, m.pos[i + 2]);
+    }
+    expect(zw).toBeCloseTo(5);
+    expect(ze).toBeCloseTo(3);
+  });
+  it('domes and onions work on round footprints', () => {
+    const circle = Array.from({ length: 16 }, (_, k) => [5 * Math.cos((k / 16) * 2 * Math.PI), 5 * Math.sin((k / 16) * 2 * Math.PI)]);
+    for (const shape of ['dome', 'onion', 'gabled']) {
+      const m = new MeshBuf();
+      const built = addBuilding(m, { outer: circle, holes: [] }, 0, 4, 9, shape);
+      expect(built).toBe(shape === 'gabled' ? 'pyramidal' : shape);
+      expect(countBadEdges(m)).toBe(0);
+      expect(signedVolume(m)).toBeGreaterThan(0);
+    }
+  });
   it('falls back to flat for footprints that cannot take the roof', () => {
     const m = new MeshBuf();
     const L = [[0, 0], [6, 0], [6, 1], [1, 1], [1, 6], [0, 6]];
@@ -300,5 +330,31 @@ describe('elevation level fallback', () => {
     ];
     expect(sampleLevels(levels, 4, -90, 45)).toEqual({ v: 100, k: 0 }); // north-west quadrant
     expect(sampleLevels(levels, 4, 90, -45)).toEqual({ v: 5, k: 1 }); // south-east falls back
+  });
+});
+
+describe('Overture merge', () => {
+  it('reads the OSM id from Overture sources', async () => {
+    const { osmKeyFromSources } = await import('../src/data/overture.js');
+    expect(osmKeyFromSources('[{"dataset":"OpenStreetMap","record_id":"w835425572@1"}]')).toBe('w835425572');
+    expect(osmKeyFromSources([{ dataset: 'Esri Community Maps', record_id: 'X' }])).toBe(null);
+  });
+  it('fills only guessed heights and adds non-OSM buildings', async () => {
+    const { mergeOverture } = await import('../src/data/overture.js');
+    const sq = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const features = {
+      buildings: [
+        { outer: sq, osmKey: 'w1', heightM: 10, heightGuessed: true },
+        { outer: sq, osmKey: 'w2', heightM: 12, heightGuessed: false },
+      ],
+    };
+    const ov = {
+      byOsm: new Map([['w1', { heightM: 42, heightIncludesRoof: true }], ['w2', { heightM: 99, heightIncludesRoof: true }]]),
+      extra: [{ outer: sq, holes: [], heightM: null }],
+    };
+    expect(mergeOverture(features, ov, { defaultBuildingHeightM: 8 })).toEqual({ filled: 1, added: 1 });
+    expect(features.buildings.map((b) => b.heightM)).toEqual([42, 12, 8]);
+    expect(features.buildings[0].heightFrom).toBe('overture');
+    expect(features.buildings[2].heightGuessed).toBe(true);
   });
 });

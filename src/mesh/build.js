@@ -288,6 +288,7 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
   const buildingMesh = new MeshBuf();
   counts.buildings = 0;
   counts.roofs = 0;
+  counts.heights = { osm: 0, overture: 0, estimated: 0 };
   if (features && layers.buildings) {
     const k = mm * s.buildingScale;
     const minArea = s.minBuildingAreaM2 * mm * mm;
@@ -311,7 +312,7 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
       const c = ringCentre(p.outer);
       lo = Math.min(lo, ground(c[0], c[1]));
       const pitched = layers.roofs !== false && b.roof?.shape && b.roof.shape !== 'flat';
-      let roofM = pitched ? b.roof.heightM ?? defaultRoofHeightM(p.outer, mm) : 0;
+      let roofM = pitched ? b.roof.heightM ?? defaultRoofHeightM(p.outer, mm, b.roof.shape) : 0;
       let wallM = pitched && b.heightIncludesRoof ? Math.max(b.heightM - roofM, b.heightM * 0.4) : b.heightM;
       if (pitched && b.heightIncludesRoof) roofM = b.heightM - wallM;
       const minM = isPart ? b.minHeightM ?? 0 : 0;
@@ -319,8 +320,12 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
       const zEave = Math.max(lo + Math.max(wallM * k, s.minBuildingMM), zBottom + s.minBuildingMM * 0.5, hi + 0.3);
       const roofMM = roofM * k;
       const shape = pitched && roofMM >= 0.3 ? b.roof.shape : 'flat';
-      const built = addBuilding(buildingMesh, p, zBottom, zEave, zEave + (shape === 'flat' ? 0 : roofMM), shape);
-      if (built) counts.buildings++;
+      const built = addBuilding(buildingMesh, p, zBottom, zEave, zEave + (shape === 'flat' ? 0 : roofMM), shape, b.roof ?? {});
+      if (built) {
+        counts.buildings++;
+        if (!isPart) counts.heights[b.heightGuessed ? 'estimated' : b.heightFrom === 'overture' ? 'overture' : 'osm']++;
+        else counts.heights.osm++;
+      }
       if (built && built !== 'flat') counts.roofs++;
     }
   }

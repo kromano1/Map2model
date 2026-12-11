@@ -6,6 +6,10 @@ Draw a rectangle on the map, generate, and download a **multicolor 3MF**
 the browser fetches all data from free public services and builds the mesh
 locally.
 
+![Downtown Boston from live OpenStreetMap + Overture data](docs/boston.png)
+
+![Beacon Hill close-up with the State House dome](docs/beacon-hill.png)
+
 ![City model with roofs, river, bridge and lake](docs/preview.png)
 
 ![Circular model with elevation bands and an engraved frame label](docs/preview-circle.png)
@@ -35,12 +39,20 @@ locally.
 - Detail from Draft (1 mm grid) to Ultra (0.25 mm).
 
 **Map layers** (each with its own colour and settings)
-- **Buildings** with **pitched roofs** from OSM `roof:shape`: gabled and
-  hipped on rectangular footprints, pyramidal on other shapes, flat
-  otherwise. `building:part` is supported, so towers, spires and stepped
-  buildings come out right. Heights come from `height`, `building:levels`
-  and `roof:height`, with height scale, minimum height and minimum footprint
-  settings.
+- **Buildings** with **roof shapes** from OSM `roof:shape`, `roof:height`,
+  `roof:direction` and `roof:orientation`: gabled, saltbox, gambrel, round
+  (barrel) and hipped on rectangular footprints; skillion (shed) on any
+  footprint; pyramidal, dome and onion on any footprint that is star-shaped
+  around its centre. `building:part` is supported, so towers, spires, domes
+  and stepped buildings come out right. Heights come from OSM `height`,
+  `building:levels` and `min_height`, with height scale, minimum height and
+  minimum footprint settings.
+- **Real heights from Overture Maps**: OSM buildings without height tags get
+  their height from [Overture Maps](https://overturemaps.org) (Esri Community
+  Maps and other open sources), matched by OSM id, and buildings OSM doesn't
+  have are added from Overture's open footprints. In downtown Boston this takes
+  real heights from about 53% to 98% of buildings. The stats panel shows the
+  split.
 - **Roads** with class-based widths, rounded ends and **flat bridge decks**.
   Optional footpaths and tracks. Tunnels are skipped.
 - **Railways**, **water** (lakes flattened to one level slightly below the
@@ -74,6 +86,7 @@ locally.
 | Base map | `tile.openstreetmap.org` | [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/) |
 | Features | Public Overpass API (`overpass-api.de`, with fallbacks) | ODbL, © OpenStreetMap contributors |
 | Search | Nominatim | [Usage policy](https://operations.osmfoundation.org/policies/nominatim/): max 1 req/s, search on submit only |
+| Building heights | [Overture Maps](https://overturemaps.org) buildings PMTiles (latest release from its STAC catalog) | ODbL / CDLA-Permissive-2.0 / CC BY 4.0 depending on source; attribution shown in the app and 3MF |
 | Elevation | [Mapterhorn](https://mapterhorn.com) (national LiDAR/DEMs plus Copernicus GLO-30), with [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (Mapzen/Tilezen) as fallback | Attribution required (shown in the app and written into 3MF metadata) |
 
 To stay friendly to these shared services, the app sends one Overpass query

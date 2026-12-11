@@ -4,6 +4,7 @@ import L from 'leaflet';
 import { searchPlace } from './data/geocode.js';
 import { buildQuery, fetchOverpass, parseOverpass } from './data/overpass.js';
 import { fetchElevationGrid, ELEVATION_SOURCES } from './data/elevation.js';
+import { fetchOvertureBuildings, mergeOverture, overtureTileCount, MAX_OVERTURE_TILES, OVERTURE_ATTRIBUTION } from './data/overture.js';
 import { parseGpx, linesBBox } from './data/gpx.js';
 import { bboxSizeMeters } from './geo/project.js';
 import { SHAPES } from './geo/outline.js';
@@ -21,13 +22,15 @@ const $ = (id) => document.getElementById(id);
 const LAYERS = [
   {
     id: 'buildings', label: 'Buildings', on: true,
-    hint: 'Heights from OSM height / levels tags, otherwise the default height.',
+    hint: 'Heights from OSM height / levels tags, then Overture Maps, otherwise the default height.',
     options: [
       { key: 'buildingScale', label: 'Height scale', unit: '×', min: 0.2, max: 20, step: 0.1 },
       { key: 'minBuildingMM', label: 'Minimum height', unit: 'mm', min: 0.2, max: 10, step: 0.1 },
       { key: 'defaultBuildingHeightM', label: 'Height if unknown', unit: 'm', min: 2, max: 100, step: 1 },
       { key: 'minBuildingAreaM2', label: 'Skip smaller than', unit: 'm²', min: 0, max: 500, step: 5 },
-      { layer: 'roofs', label: 'Pitched roofs (from OSM roof:shape)' },
+      { layer: 'roofs', label: 'Roof shapes (gabled, hipped, shed, dome…)' },
+      { layer: 'overtureHeights', label: 'Fill missing heights from Overture Maps' },
+      { layer: 'overtureExtra', label: 'Add buildings missing from OSM (Overture)' },
     ],
   },
   {
@@ -66,7 +69,7 @@ function defaultSettings() {
     ...structuredClone(DEFAULTS),
     elevation: true,
     elevationSource: 'auto',
-    layers: { roofs: true, paths: false, ...Object.fromEntries(LAYERS.map((l) => [l.id, l.on])) },
+    layers: { roofs: true, overtureHeights: true, overtureExtra: true, paths: false, ...Object.fromEntries(LAYERS.map((l) => [l.id, l.on])) },
     colors: { ...DEFAULT_COLORS },
     bandColors: [...DEFAULT_BANDS],
   };
@@ -604,7 +607,7 @@ async function generate() {
     }
 
     let features = null;
-    const query = buildQuery(bbox, { ...s.layers, roofs: undefined });
+    const query = buildQuery(bbox, { ...s.layers, roofs: undefined, overtureHeights: undefined, overtureExtra: undefined });
     if (query) {
       const key = `${bboxKey}|${query}`;
       if (cache.features?.key === key) features = cache.features.data;
@@ -622,17 +625,39 @@ async function generate() {
       }
     }
 
+    // Overture Maps: real heights for OSM buildings without height tags, and
+    // buildings OSM doesn't have. Optional: the model still builds without it.
+    let overtureNote = '';
+    if (features && s.layers.buildings && (s.layers.overtureHeights || s.layers.overtureExtra)) {
+      const key = bboxKey;
+      if (overtureTileCount(bbox) > MAX_OVERTURE_TILES) overtureNote = ' Area too large for Overture building heights.';
+      else {
+        try {
+          if (cache.overture?.key !== key) {
+            setProgress(0.45, 'Downloading Overture building heights');
+            cache.overture = { key, data: await fetchOvertureBuildings(bbox, { signal, onProgress: (f) => setProgress(0.45 + f * 0.1, 'Downloading Overture building heights') }) };
+          }
+          features = withOverture(features, cache.overture.data, s);
+        } catch (e) {
+          if (signal.aborted) throw e;
+          console.warn('Overture buildings unavailable:', e);
+          overtureNote = ' Overture building heights unavailable.';
+        }
+      }
+    }
+    state.usedOverture = !!cache.overture && features && s.layers.buildings && (s.layers.overtureHeights || s.layers.overtureExtra) && !overtureNote;
+
     const msg = await runWorker(
       { bbox, settings: s, elevation, cols, rows, features, gpx: state.gpx },
       (step, f) => setProgress(0.55 + f * 0.45, step),
     );
-    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s };
+    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s, usedOverture: state.usedOverture };
     const parts = coloredParts();
     showView('preview');
     preview.show(parts, msg.stats);
     renderStats();
     renderLegend();
-    setStatus(`Model ready in ${((performance.now() - t0) / 1000).toFixed(1)} s.${osmOff ? ' Area too large for map layers: terrain only.' : ''}`);
+    setStatus(`Model ready in ${((performance.now() - t0) / 1000).toFixed(1)} s.${osmOff ? ' Area too large for map layers: terrain only.' : ''}${overtureNote}`);
     for (const b of ['export-3mf', 'export-stl', 'export-zip']) $(b).disabled = false;
   } catch (err) {
     if (signal.aborted) setStatus('Cancelled.');
@@ -652,6 +677,17 @@ function partColor(p) {
 }
 function coloredParts() {
   return state.result.parts.map((p) => ({ ...p, color: partColor(p) }));
+}
+
+/** Copy of the OSM features with Overture merged in (the cached OSM data stays untouched). */
+function withOverture(features, ov, s) {
+  const copy = { ...features, buildings: features.buildings.map((b) => ({ ...b })) };
+  const empty = { byOsm: new Map(), extra: [] };
+  mergeOverture(copy, s.layers.overtureHeights ? ov : { ...empty, extra: ov.extra }, {
+    addMissing: s.layers.overtureExtra,
+    defaultBuildingHeightM: s.defaultBuildingHeightM,
+  });
+  return copy;
 }
 
 function fmtM(m) {
@@ -683,7 +719,15 @@ function renderStats() {
     const info = state.cache.elevation?.info;
     if (info) rows.push(['Terrain data', describeElevation(info)]);
   }
-  if (c.buildings) rows.push(['Buildings', `${c.buildings.toLocaleString()}${c.roofs ? ` (${c.roofs.toLocaleString()} roofs)` : ''}`]);
+  if (c.buildings) {
+    rows.push(['Buildings', `${c.buildings.toLocaleString()}${c.roofs ? ` (${c.roofs.toLocaleString()} shaped roofs)` : ''}`]);
+    const h = c.heights;
+    if (h) {
+      const tot = h.osm + h.overture + h.estimated || 1;
+      const pct = (v) => `${Math.round((v / tot) * 100)}%`;
+      rows.push(['Heights', [h.osm && `${pct(h.osm)} OSM`, h.overture && `${pct(h.overture)} Overture`, h.estimated && `${pct(h.estimated)} estimated`].filter(Boolean).join(' · ')]);
+    }
+  }
   if (c.roads) rows.push(['Roads', c.roads.toLocaleString()]);
   if (c.water || c.waterways) rows.push(['Water', `${c.water ?? 0} areas, ${c.waterways ?? 0} rivers`]);
   if (c.green) rows.push(['Green areas', c.green.toLocaleString()]);
@@ -723,7 +767,7 @@ function baseName() {
   return `topoforge_${((b.south + b.north) / 2).toFixed(4)}_${((b.west + b.east) / 2).toFixed(4)}`;
 }
 const attribution = () =>
-  'Map data © OpenStreetMap contributors (ODbL)' + (state.result.settings.elevation ? '; ' + ELEVATION_SOURCES[state.result.settings.elevationSource].attribution : '');
+  'Map data © OpenStreetMap contributors (ODbL)' + (state.result.settings.elevation ? '; ' + ELEVATION_SOURCES[state.result.settings.elevationSource].attribution : '') + (state.result.usedOverture ? '; ' + OVERTURE_ATTRIBUTION : '');
 
 $('export-stl').addEventListener('click', () => {
   download(writeSTL(visibleParts().map((p) => p.mesh), baseName()), `${baseName()}.stl`, 'model/stl');

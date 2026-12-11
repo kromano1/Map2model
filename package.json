@@ -12,10 +12,13 @@
     "e2e": "vite build && node tests/e2e/smoke.mjs"
   },
   "dependencies": {
+    "@mapbox/vector-tile": "^3.0.0",
     "cdt2d": "^1.0.0",
     "earcut": "^3.0.1",
     "fflate": "^0.8.2",
     "leaflet": "^1.9.4",
+    "pbf": "^5.2.1",
+    "pmtiles": "^4.5.0",
     "polygon-clipping": "^0.15.7",
     "three": "^0.170.0"
   },

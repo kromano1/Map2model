@@ -2,6 +2,7 @@
 // Please respect https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances
 // (one query per generation, modest areas).
 
+import { parseDirection } from '../mesh/building.js';
 import { assembleRings, pointInRing } from '../geo/polygon.js';
 
 export const OVERPASS_ENDPOINTS = [
@@ -144,19 +145,26 @@ function buildingMinHeight(tags) {
   return lv != null && lv > 0 ? lv * 3 : 0;
 }
 
-const PITCHED = new Set(['gabled', 'hipped', 'half-hipped', 'pyramidal', 'dome', 'onion', 'cone', 'round', 'gambrel', 'mansard', 'saltbox']);
+// OSM roof:shape -> the roof builder's shapes (see mesh/building.js).
+const ROOF_MAP = {
+  flat: 'flat',
+  skillion: 'skillion', lean_to: 'skillion', 'lean-to': 'skillion', shed: 'skillion',
+  gabled: 'gabled', saltbox: 'saltbox', gambrel: 'gambrel', round: 'round', arched: 'round', barrel: 'round',
+  hipped: 'hipped', 'half-hipped': 'hipped', half_hipped: 'hipped', mansard: 'hipped', quadruple_saltbox: 'hipped', side_hipped: 'hipped',
+  pyramidal: 'pyramidal', cone: 'pyramidal', conical: 'pyramidal', crosspitched: 'pyramidal', many: 'pyramidal',
+  dome: 'dome', onion: 'onion',
+};
 
-/** Roof shape and height (metres, or null when unknown). */
-function roofInfo(t) {
+/** Roof shape, height (metres, or null when unknown), direction and orientation. */
+export function roofInfo(t) {
   const raw = (t['roof:shape'] ?? '').toLowerCase().trim();
-  let shape = 'flat';
-  if (raw === 'gabled' || raw === 'saltbox' || raw === 'gambrel') shape = 'gabled';
-  else if (raw === 'hipped' || raw === 'half-hipped' || raw === 'mansard') shape = 'hipped';
-  else if (PITCHED.has(raw)) shape = 'pyramidal';
+  const shape = ROOF_MAP[raw] ?? 'flat';
   const h = num(t['roof:height']);
   const lv = num(t['roof:levels']);
   const heightM = h != null && h > 0 ? h : lv != null && lv > 0 ? lv * 3 : null;
-  return { shape, heightM };
+  const direction = parseDirection(t['roof:direction']);
+  const across = (t['roof:orientation'] ?? '').toLowerCase() === 'across';
+  return { shape, heightM, direction, across };
 }
 
 const isUnderground = (t) =>
@@ -179,7 +187,7 @@ export function parseOverpass(json, { defaultBuildingHeightM = 10 } = {}) {
       const target = isPart && !t.building ? out.buildingParts : out.buildings;
       const heightIncludesRoof = (num(t.height) ?? 0) > 0;
       const heightGuessed = !heightIncludesRoof && !((num(t['building:levels']) ?? 0) > 0);
-      for (const p of polys()) target.push({ ...p, heightM, minHeightM, roof, heightIncludesRoof, heightGuessed, id: el.id });
+      for (const p of polys()) target.push({ ...p, heightM, minHeightM, roof, heightIncludesRoof, heightGuessed, id: el.id, osmKey: (el.type === 'relation' ? 'r' : 'w') + el.id });
       continue;
     }
     if (el.type === 'way' && t.highway && ROAD_WIDTH_M[t.highway] != null) {

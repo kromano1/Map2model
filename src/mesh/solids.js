@@ -10,9 +10,14 @@ import { MeshBuf } from './meshbuf.js';
  * @param {MeshBuf} m
  * @param {number[][]} outer  cleaned ring in mm
  * @param {number[][][]} holes cleaned rings in mm
+ * @param {number} zBottom
+ * @param {number|((x:number,y:number)=>number)} zTop  flat top, or a height
+ *   function for sloped tops (must stay above zBottom; planar functions keep
+ *   the top faces flat)
  */
 export function addPrism(m, outer, holes, zBottom, zTop) {
-  if (zTop - zBottom < 1e-3) return false;
+  const topAt = typeof zTop === 'function' ? zTop : () => zTop;
+  if (typeof zTop !== 'function' && zTop - zBottom < 1e-3) return false;
   const rings = [signedArea(outer) > 0 ? outer : outer.slice().reverse()];
   for (const h of holes) rings.push(signedArea(h) < 0 ? h : h.slice().reverse());
 
@@ -36,7 +41,7 @@ export function addPrism(m, outer, holes, zBottom, zTop) {
   const T = new Array(n);
   const B = new Array(n);
   for (let k = 0; k < n; k++) {
-    T[k] = m.v(flat[2 * k], flat[2 * k + 1], zTop);
+    T[k] = m.v(flat[2 * k], flat[2 * k + 1], Math.max(zBottom + 1e-3, topAt(flat[2 * k], flat[2 * k + 1])));
     B[k] = m.v(flat[2 * k], flat[2 * k + 1], zBottom);
   }
   for (let k = 0; k < tris.length; k += 3) {
