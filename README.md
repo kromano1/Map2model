@@ -52,6 +52,12 @@ locally.
 - **Size label on the map**: while you draw and afterwards, the area shows its
   real size, print size, scale and whether it fits your printer (outline turns
   red when it doesn't).
+- **Multicolour by default**: no printer needs to be chosen. The Model tab
+  lists each filament as a big swatch with a plain colour name and its parts
+  ("Filament 1 · beige: Terrain, Roads"); click a swatch to recolour it. The
+  same list is in the 3D view. Exported parts are named with their filament
+  (3MF "Terrain · F1 beige", STL zip "…_f1_beige_terrain.stl"), so the
+  slicer's object list says which spool goes where.
 - **Filaments**: set how many you have (4 = one AMS / AMS lite). Each part is
   assigned a filament slot; with more parts than filaments, similar colours
   share one (parks + trees, buildings + frame text, terrain + roads + frame).

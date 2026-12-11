@@ -136,6 +136,7 @@
           <!-- MODEL ------------------------------------------------------- -->
           <section data-pane="model">
             <h3>Size</h3>
+            <p class="hint callout" id="printer-hint">Multicolour works without choosing a printer: every part is already assigned to a filament below. Choose your printer to fit the model to its bed and leave room for the prime tower.</p>
             <label class="stack">Printer
               <select id="printer">
                 <option value="">Not set</option>
@@ -183,13 +184,15 @@
               </select>
             </label>
             <label class="switch" data-needs-printer><input id="primeTower" type="checkbox" /><span></span>Leave room for the prime tower</label>
+            <div id="filament-list" class="filament-list" aria-live="polite"></div>
+            <p class="hint" id="filament-note"></p>
             <label>Slicer
               <select id="slicer">
                 <option value="bambu">Bambu / Orca</option>
                 <option value="generic">Prusa / Cura / other</option>
               </select>
             </label>
-            <p class="hint">The 3MF arrives with every part assigned to a filament slot. With more parts than filaments, parts of similar colour share one. With more than one filament, a 45 mm strip at the back of the bed stays free for the slicer's prime tower.</p>
+            <p class="hint">In Bambu Studio / OrcaSlicer the parts arrive already on these filament slots, named e.g. “Terrain · F1 beige”. With more than one filament and a printer chosen, a 45 mm strip at the back of the bed stays free for the prime tower.</p>
             <label>Model width <span class="unit">mm</span><input id="widthMM" type="number" min="30" max="500" step="5" /></label>
             <label>Base thickness <span class="unit">mm</span><input id="baseMM" type="number" min="0.6" max="20" step="0.2" /></label>
             <label>Detail
@@ -275,7 +278,7 @@
             <button id="cancel" type="button" class="big" hidden>Cancel</button>
           </div>
           <div class="row exports">
-            <button id="export-3mf" type="button" disabled title="Multicolor: one part per layer">3MF</button>
+            <button id="export-3mf" type="button" disabled title="Multicolour: every part on its filament slot">3MF colour</button>
             <button id="export-stl" type="button" disabled title="Single merged body">STL</button>
             <button id="export-zip" type="button" disabled title="One STL per part, zipped">STL parts (zip)</button>
           </div>

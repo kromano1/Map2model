@@ -10,10 +10,10 @@ import { fetchOvertureBuildings, mergeOverture, overtureTileCount, MAX_OVERTURE_
 import { parseGpx, linesBBox } from './data/gpx.js';
 import { bboxSizeMeters } from './geo/project.js';
 import { SHAPES } from './geo/outline.js';
-import { gridSize, DEFAULTS } from './mesh/build.js';
+import { gridSize, DEFAULTS, PART_LABELS } from './mesh/build.js';
 import { writeSTL, writeSTLZip } from './export/stl.js';
 import { write3MF } from './export/threemf.js';
-import { assignFilaments } from './export/filaments.js';
+import { assignFilaments, colorName } from './export/filaments.js';
 import { Preview } from './preview.js';
 
 const MAX_OSM_SIDE_KM = 12; // keep the public Overpass servers happy
@@ -533,6 +533,7 @@ function bedLine() {
 }
 
 function updateAreaCard() {
+  renderFilamentList();
   const card = $('area-card');
   if (state.bbox && !drawing) drawShape(); // keep the size label on the map current
   if (!state.bbox) {
@@ -1307,6 +1308,7 @@ function describeElevation(info) {
 }
 
 const isPhone = () => matchMedia('(max-width: 760px)').matches;
+let drawGpxColor = null;
 /** On a phone the map / 3D view sits above the settings: bring it into view. */
 function revealView() {
   if (isPhone()) document.querySelector('main').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1353,8 +1355,11 @@ function renderLegend() {
   const el = $('legend');
   el.hidden = false;
   const { slotOf, filaments } = filamentPlan();
-  const n = state.settings.filaments;
-  el.innerHTML = `<h4>Parts <span class="muted">→ filament${filaments.length < visibleParts().length ? ` (shared to fit ${n})` : ''}</span></h4>`;
+  el.innerHTML = '<h4>Filaments &amp; parts</h4>';
+  const list = document.createElement('div');
+  list.className = 'filament-list compact';
+  renderFilamentRows(list, filaments);
+  el.appendChild(list);
   for (const p of coloredParts()) {
     const lab = document.createElement('label');
     const visible = preview.meshes.get(p.id)?.visible ?? true;
@@ -1370,6 +1375,76 @@ function renderLegend() {
 /** Which filament slot each visible part prints with. */
 function filamentPlan() {
   return assignFilaments(visibleParts(), state.settings.filaments || 4);
+}
+
+/**
+ * The parts the current settings will produce, before a model exists (same
+ * order as the model builder), so the filament list can show up front.
+ */
+function plannedParts() {
+  const s = state.settings;
+  const L = s.layers;
+  const ids = ['terrain'];
+  if (s.elevation && s.colorMode === 'bands') for (let k = 2; k <= s.bandCount; k++) ids.push(`band${k}`);
+  for (const id of ['sand', 'green', 'water', 'roads', 'rail', 'trees', 'buildings']) if (L[id]) ids.push(id);
+  if (state.gpx) ids.push('gpx');
+  if (s.frame.enabled) ids.push('frame', 'text');
+  return ids.map((id) => {
+    const band = /^band(\d+)$/.exec(id);
+    const p = { id, label: band ? `Elevation band ${band[1]}` : PART_LABELS[id], band: band ? +band[1] - 1 : null };
+    return { ...p, color: id === 'terrain' && s.elevation && s.colorMode === 'bands' ? s.bandColors[0] ?? DEFAULT_BANDS[0] : partColor(p) };
+  });
+}
+
+/** Change a part's colour everywhere: settings, 3D preview, lists. */
+function setPartColor(id, color) {
+  const s = state.settings;
+  const band = /^band(\d+)$/.exec(id);
+  if (band) s.bandColors[+band[1] - 1] = color;
+  else if (id === 'terrain' && s.colorMode === 'bands' && s.elevation) s.bandColors[0] = color;
+  else s.colors[id] = color;
+  preview.setColor(id, color);
+}
+
+/** Rows: [swatch] Filament N · colour name · parts. Clicking a swatch recolours the filament. */
+function renderFilamentRows(container, filaments) {
+  container.replaceChildren();
+  for (const f of filaments) {
+    const row = document.createElement('div');
+    row.className = 'filament';
+    const swatch = Object.assign(document.createElement('input'), { type: 'color', value: f.color, title: `Change filament ${f.slot}'s colour` });
+    swatch.addEventListener('input', () => {
+      for (const id of f.ids) setPartColor(id, swatch.value);
+      row.querySelector('.name').textContent = colorName(swatch.value);
+    });
+    swatch.addEventListener('change', () => { renderLayers(); renderFilamentList(); renderLegend(); drawGpxColor?.(); });
+    const text = document.createElement('div');
+    const head = document.createElement('b');
+    head.append(`Filament ${f.slot} · `);
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = colorName(f.color);
+    head.append(name);
+    const parts = document.createElement('small');
+    parts.textContent = f.parts.join(', ');
+    text.append(head, parts);
+    row.append(swatch, text);
+    container.append(row);
+  }
+}
+
+/** The filament list in the Model tab: from the model if there is one, else from the settings. */
+function renderFilamentList() {
+  const box = $('filament-list');
+  if (!box) return;
+  const parts = state.result ? visibleParts() : plannedParts();
+  const { filaments } = assignFilaments(parts, state.settings.filaments || 4);
+  renderFilamentRows(box, filaments);
+  const shared = filaments.length < parts.length;
+  $('filament-note').textContent = `${parts.length} part${parts.length === 1 ? '' : 's'} on ${filaments.length} filament${filaments.length === 1 ? '' : 's'}${shared ? ': similar colours share a filament' : ''}. `
+    + 'Load these colours in these slots (AMS or your printer\'s filament list). Click a swatch to change a colour.';
+  const bed = currentBed();
+  $('printer-hint').hidden = !!bed;
 }
 
 /** Black or white text, whichever reads better on a colour. */
@@ -1401,14 +1476,22 @@ $('export-stl').addEventListener('click', () => {
   download(writeSTL(visibleParts().map((p) => p.mesh), baseName()), `${baseName()}.stl`, 'model/stl');
 });
 $('export-zip').addEventListener('click', () => {
-  download(writeSTLZip(visibleParts(), baseName()), `${baseName()}_parts.zip`, 'application/zip');
+  const { slotOf, filaments } = filamentPlan();
+  const named = visibleParts().map((p) => {
+    const slot = slotOf.get(p.id);
+    const color = filaments.find((f) => f.slot === slot)?.color ?? p.color;
+    return { ...p, label: `F${slot}-${colorName(color).replace(/\s+/g, '-')}_${p.label}` };
+  });
+  download(writeSTLZip(named, baseName()), `${baseName()}_parts.zip`, 'application/zip');
 });
 $('export-3mf').addEventListener('click', () => {
   const { slotOf, filaments } = filamentPlan();
   // a merged slot prints in its group's colour, so show that colour too
   const parts = visibleParts().map((p) => {
     const slot = slotOf.get(p.id);
-    return { name: p.label, color: filaments.find((f) => f.slot === slot)?.color ?? p.color, slot, mesh: p.mesh };
+    const color = filaments.find((f) => f.slot === slot)?.color ?? p.color;
+    // the slicer's object list then says which spool each part needs
+    return { name: `${p.label} · F${slot} ${colorName(color)}`, color, slot, mesh: p.mesh };
   });
   const s = state.settings;
   const bed = currentBed();

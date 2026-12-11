@@ -134,6 +134,21 @@ label.switch input:focus-visible + span { outline: 2px solid var(--accent); outl
 .actions { border-top: 1px solid var(--line); padding: 10px 16px 6px; background: var(--panel); }
 .meta { padding: 0 16px 12px; background: var(--panel); }
 .overlay h4 { user-select: none; }
+/* filament list: which colour goes in which slot */
+.filament-list { display: grid; gap: 6px; margin: 8px 0 4px; }
+.filament { display: grid; grid-template-columns: 34px 1fr; gap: 9px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise); }
+.filament input[type=color] { width: 34px; height: 34px; padding: 0; border: 2px solid var(--line); border-radius: 50%; background: none; cursor: pointer; }
+.filament input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+.filament input[type=color]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.filament input[type=color]::-moz-color-swatch { border: 0; border-radius: 50%; }
+.filament b { display: block; font-size: 13px; }
+.filament b .name { font-weight: 500; }
+.filament small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.3; }
+.filament-list.compact { margin: 4px 0 8px; gap: 4px; }
+.filament-list.compact .filament { grid-template-columns: 22px 1fr; padding: 3px 6px; gap: 7px; }
+.filament-list.compact input[type=color] { width: 22px; height: 22px; border-width: 1px; }
+.filament-list.compact b { font-size: 12px; }
+.hint.callout { background: var(--accent-soft); border-left: 3px solid var(--accent); padding: 7px 9px; border-radius: 6px; color: var(--ink); }
 /* handles on the selected area */
 .area-handle { display: grid; place-items: center; border-radius: 50%; background: #fff; border: 2px solid #2f7d5b; box-shadow: 0 1px 5px #0004; color: #2f7d5b; cursor: grab; touch-action: none; }
 .area-handle svg { width: 20px; height: 20px; fill: currentColor; }
@@ -218,7 +233,7 @@ label.stack > select { width: 100%; }
   .overlay h4::after { content: ' ▾'; color: var(--muted); }
   .overlay.open h4::after { content: ' ▴'; }
   .stats { top: 8px; right: 8px; bottom: auto; min-width: 0; }
-  .stats:not(.open) dl, .legend:not(.open) label { display: none; }
+  .stats:not(.open) dl, .legend:not(.open) label, .legend:not(.open) .filament-list { display: none; }
   .stats.open dl, .legend.open label { margin-top: 6px; }
   .legend { display: block; left: 8px; bottom: 8px; max-height: calc(100% - 60px); overflow-y: auto; }
   .tabs .viewtools button { padding: 5px 9px; }

@@ -57,7 +57,7 @@ function pairWeight(x, y) {
 /**
  * @param {{id:string,label:string,color:string}[]} parts  in print order
  * @param {number} slots  filaments available (>= 1)
- * @returns {{slotOf: Map<string, number>, filaments: {slot:number,color:string,parts:string[]}[]}}
+ * @returns {{slotOf: Map<string, number>, filaments: {slot:number,color:string,parts:string[],ids:string[]}[]}}
  *   slots are numbered from 1, in order of first use
  */
 export function assignFilaments(parts, slots) {
@@ -93,7 +93,26 @@ export function assignFilaments(parts, slots) {
   const slotOf = new Map();
   const filaments = groups.map((g, k) => {
     for (const p of g.parts) slotOf.set(p.id, k + 1);
-    return { slot: k + 1, color: g.color, parts: g.parts.map((p) => p.label) };
+    return { slot: k + 1, color: g.color, parts: g.parts.map((p) => p.label), ids: g.parts.map((p) => p.id) };
   });
   return { slotOf, filaments };
+}
+
+// Plain colour names, so "load beige in slot 1" can be said out loud.
+const NAMED = {
+  white: '#f5f5f2', cream: '#efe6cf', beige: '#d8ccb0', tan: '#c9a77a', brown: '#7a5232',
+  orange: '#e07b2e', yellow: '#e8cf3a', red: '#c8352e', pink: '#e48aa8', purple: '#7a4fa0',
+  'light blue': '#8fc3e8', blue: '#3f86c6', navy: '#24396b', teal: '#2a8c8c',
+  'light green': '#a8cf8a', green: '#6aa35a', 'dark green': '#2f5e33', olive: '#7d7f3a',
+  'light grey': '#c6c8c9', grey: '#8c8f92', 'dark grey': '#4a4f55', black: '#1e2020',
+};
+
+/** The nearest plain colour name for a hex colour. */
+export function colorName(hex) {
+  let best = 'grey', bestD = Infinity;
+  for (const [name, h] of Object.entries(NAMED)) {
+    const d = colorDistance(hex, h);
+    if (d < bestD) { bestD = d; best = name; }
+  }
+  return best;
 }
