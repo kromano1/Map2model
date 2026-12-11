@@ -12,10 +12,6 @@ locally.
 
 ![Boston waterfront: sea from the coastline, wave texture, piers](docs/boston-harbor.png)
 
-![City model with roofs, river, bridge and lake](docs/preview.png)
-
-![Circular model with elevation bands and an engraved frame label](docs/preview-circle.png)
-
 ## Features
 
 **Area**
