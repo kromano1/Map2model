@@ -174,8 +174,8 @@ try {
   await generateAndWait(page);
   await page.screenshot({ path: `${outDir}/5-hexagon.png` });
   const hx = strFromU8(unzipSync((await download(page, '#export-3mf')).bytes)['3D/3dmodel.model']);
-  check(/name="Frame text"/.test(hx), 'hexagon frame text missing');
-  check(/name="Elevation band 2"/.test(hx), 'elevation bands missing');
+  check(/name="Frame text · F\d+ [a-z ]+"/.test(hx), 'hexagon frame text missing');
+  check(/name="Elevation band 2 · F\d+ [a-z ]+"/.test(hx), 'elevation bands missing');
   console.log('overpass calls:', overpassCalls);
 
   // 4. every OSM server down: still a model (terrain only), with a clear note
