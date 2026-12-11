@@ -173,6 +173,17 @@ try {
   check(/name="Frame text"/.test(hx), 'hexagon frame text missing');
   check(/name="Elevation band 2"/.test(hx), 'elevation bands missing');
   console.log('overpass calls:', overpassCalls);
+
+  // 4. every OSM server down: still a model (terrain only), with a clear note
+  const down = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  await down.route(/overturemaps/, (route) => route.abort());
+  await down.route(/overpass|interpreter/, (route) => route.fulfill({ status: 504, body: 'Gateway Time-out' }));
+  await down.goto(`http://localhost:${PORT}/?area=${[AREA.west, AREA.south, AREA.east, AREA.north].join(',')}`);
+  await down.waitForSelector('#area-card dl');
+  const st = await generateAndWait(down);
+  check(/terrain only/.test(st), 'OSM outage should fall back to terrain only: ' + st);
+  check(!(await down.isDisabled('#export-3mf')), 'terrain-only model should still download');
+  await down.close();
   console.log(failed ? 'FAILED (page errors)' : 'OK');
 } catch (e) {
   console.error(e);

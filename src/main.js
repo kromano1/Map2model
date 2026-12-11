@@ -887,16 +887,26 @@ async function generate({ draft = false } = {}) {
     }
 
     let features = null;
+    let osmNote = '';
     const query = buildQuery(bbox, { ...s.layers, roofs: undefined, overtureHeights: undefined, overtureExtra: undefined, parkPaths: undefined, piers: undefined, forestTrees: undefined });
     if (query) {
       const key = `${bboxKey}|${query}`;
       if (cache.features?.key === key) features = cache.features.data;
       else {
         setProgress(0.32, 'Downloading OpenStreetMap data (large cities can take a minute)');
-        features = parseOverpass(await fetchOverpass(query, { signal }), { defaultBuildingHeightM: s.defaultBuildingHeightM });
-        cache.features = { key, data: features, defaultH: s.defaultBuildingHeightM };
+        try {
+          features = parseOverpass(await fetchOverpass(query, { signal }), { defaultBuildingHeightM: s.defaultBuildingHeightM });
+          cache.features = { key, data: features, defaultH: s.defaultBuildingHeightM };
+        } catch (e) {
+          // The free OSM data servers are sometimes overloaded. Build the
+          // terrain anyway rather than nothing; nothing is cached, so the next
+          // Generate tries the map data again.
+          if (signal.aborted) throw e;
+          console.warn('OpenStreetMap data unavailable:', e);
+          osmNote = ' The free OpenStreetMap servers are busy, so this is terrain only: press Generate again in a minute for buildings, roads and water.';
+        }
       }
-      if (cache.features.defaultH !== s.defaultBuildingHeightM) {
+      if (features && cache.features.defaultH !== s.defaultBuildingHeightM) {
         // re-parse is cheap compared to re-downloading; apply the new default height
         for (const b of [...features.buildings, ...features.buildingParts]) {
           if (b.heightGuessed) b.heightM = s.defaultBuildingHeightM;
@@ -941,7 +951,7 @@ async function generate({ draft = false } = {}) {
     updateAreaCard(); // printer height check needs the new model
     revealView();
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
-    const notes = `${osmOff ? ' Area too large for map layers: terrain only.' : ''}${overtureNote}`;
+    const notes = `${osmOff ? ' Area too large for map layers: terrain only.' : ''}${osmNote}${overtureNote}`;
     if (draft) setStatus(`Quick preview ready in ${secs} s. Press Generate model for full detail and downloads.${notes}`);
     else setStatus(`Model ready in ${secs} s.${notes}`);
     // a draft is for looking at only: export the full-detail model
