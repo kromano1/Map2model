@@ -90,7 +90,64 @@ function defaultSettings() {
     layers: { roofs: true, overtureHeights: true, overtureExtra: true, paths: false, parkPaths: true, piers: true, forestTrees: true, ...Object.fromEntries(LAYERS.map((l) => [l.id, l.on])) },
     colors: { ...DEFAULT_COLORS },
     bandColors: [...DEFAULT_BANDS],
+    areaKm: 2,
+    autoPreview: true,
+    printer: '',
+    bedW: 220,
+    bedD: 220,
+    fitBed: true,
   };
+}
+
+// Printable area of common printers (mm). Values are the bed sizes the
+// makers publish; a small margin is kept free when fitting.
+const PRINTERS = {
+  'bambu-a1mini': { name: 'Bambu Lab A1 mini', w: 180, d: 180 },
+  'bambu-256': { name: 'Bambu Lab A1 / P1 / X1', w: 256, d: 256 },
+  'bambu-h2d': { name: 'Bambu Lab H2D', w: 325, d: 320 },
+  'prusa-mini': { name: 'Prusa MINI', w: 180, d: 180 },
+  'prusa-mk4': { name: 'Prusa MK4S', w: 250, d: 210 },
+  'prusa-core': { name: 'Prusa CORE One', w: 250, d: 220 },
+  'prusa-xl': { name: 'Prusa XL', w: 360, d: 360 },
+  'creality-220': { name: 'Creality Ender-3 V3 / K1', w: 220, d: 220 },
+  'creality-k1max': { name: 'Creality K1 Max', w: 300, d: 300 },
+  'elegoo-n4pro': { name: 'Elegoo Neptune 4 Pro', w: 225, d: 225 },
+  'anycubic-k3': { name: 'Anycubic Kobra 3', w: 250, d: 250 },
+};
+const BED_MARGIN_MM = 5;
+
+/** The selected printer's bed, or null. */
+function currentBed(s = state.settings) {
+  if (!s.printer) return null;
+  if (s.printer === 'custom') return { name: 'Custom bed', w: s.bedW, d: s.bedD };
+  return PRINTERS[s.printer] ?? null;
+}
+
+/** Print footprint (mm, frame included) for the current area and width. */
+function printFootprint(s = state.settings) {
+  if (!state.bbox) return null;
+  const { width, height } = bboxSizeMeters(state.bbox);
+  const fr = s.frame.enabled ? 2 * s.frame.widthMM : 0;
+  return { w: s.widthMM + fr, d: (height / width) * s.widthMM + fr, aspect: height / width, fr };
+}
+
+/** Largest model width that fits the bed (either orientation). */
+function fitToBed() {
+  const s = state.settings;
+  const bed = currentBed(s);
+  const fp = printFootprint(s);
+  if (!bed || !s.fitBed || !fp) return;
+  const W = bed.w - 2 * BED_MARGIN_MM, D = bed.d - 2 * BED_MARGIN_MM;
+  const fit = (bw, bd) => Math.min(bw - fp.fr, (bd - fp.fr) / fp.aspect);
+  const w = Math.floor(Math.max(fit(W, D), fit(D, W)));
+  s.widthMM = Math.max(30, Math.min(500, w));
+  writeInput($('widthMM'), s.widthMM);
+}
+
+/** Does the footprint fit the bed, possibly rotated 90°? */
+function fitsBed(fp, bed) {
+  const W = bed.w - 2 * BED_MARGIN_MM, D = bed.d - 2 * BED_MARGIN_MM;
+  return (fp.w <= W + 0.5 && fp.d <= D + 0.5) || (fp.w <= D + 0.5 && fp.d <= W + 0.5);
 }
 
 const PRESETS = {
@@ -200,6 +257,22 @@ function areaLimits() {
   };
 }
 
+/** Show the printer bed under the model in the 3D preview. */
+function updateBedPreview() {
+  if (!state.result) return;
+  preview.setBed(currentBed());
+}
+
+function bedLine() {
+  const bed = currentBed();
+  const fp = printFootprint();
+  if (!bed || !fp) return '';
+  const ok = fitsBed(fp, bed);
+  return ok
+    ? `<p class="ok">✓ Fits the ${escapeHtml(bed.name)} bed (${bed.w} × ${bed.d} mm).</p>`
+    : `<p class="error">Larger than the ${escapeHtml(bed.name)} bed (${bed.w} × ${bed.d} mm). Turn on “Fit the model to the bed” or lower the model width.</p>`;
+}
+
 function updateAreaCard() {
   const card = $('area-card');
   if (!state.bbox) {
@@ -208,6 +281,7 @@ function updateAreaCard() {
     return;
   }
   const s = state.settings;
+  fitToBed();
   const { width, height, tooBig, osmOff } = areaLimits();
   const wMM = s.widthMM;
   const hMM = (height / width) * wMM;
@@ -222,6 +296,7 @@ function updateAreaCard() {
       <dt>1 mm on the model</dt><dd>${fmtKm(width / wMM)}</dd>
       <dt>Terrain grid</dt><dd>${cols} × ${rows}</dd>
     </dl>
+    ${bedLine()}
     ${tooBig ? `<p class="error">Too large: max ${MAX_SIDE_KM} km per side.</p>` : ''}
     ${!tooBig && osmOff ? `<p class="muted">Over ${MAX_OSM_SIDE_KM} km: map layers are skipped to spare the free OSM servers. Terrain${state.gpx ? ' and GPX' : ''} only.</p>` : ''}
     ${!osmOff && s.layers.buildings && width > 4000 ? '<p class="muted">Large area with buildings: generation may take a while; consider raising the building height scale.</p>' : ''}`;
@@ -280,6 +355,33 @@ $('use-view').addEventListener('click', () => {
   const b = map.getBounds().pad(-0.12);
   setBBox({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
 });
+/** A km-wide area (height from the shape) centred on a point. */
+function areaAround(lat, lon, km) {
+  const aspect = SHAPES[state.settings.shape].aspect ?? 0.75;
+  const dLon = (km * 500) / (M_PER_DEG * cosLat(lat));
+  const dLat = (km * 500 * aspect) / M_PER_DEG;
+  return { west: lon - dLon, east: lon + dLon, south: lat - dLat, north: lat + dLat };
+}
+
+$('area-size').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-km]');
+  if (!b) return;
+  const s = state.settings;
+  s.areaKm = b.dataset.km === 'fit' ? 'fit' : parseFloat(b.dataset.km);
+  refreshDependents();
+  if (s.areaKm === 'fit') {
+    if (state.lastPlace) goToPlace(state.lastPlace);
+    return;
+  }
+  // resize the current area around its centre, or place one at the map centre
+  const c = state.bbox
+    ? { lat: (state.bbox.south + state.bbox.north) / 2, lng: (state.bbox.west + state.bbox.east) / 2 }
+    : map.getCenter();
+  showView('map');
+  setBBox(areaAround(c.lat, c.lng, s.areaKm), { fit: true });
+  quickPreview();
+});
+
 $('custom-place').addEventListener('click', () => {
   const km = parseFloat($('custom-km').value);
   if (!(km > 0)) return;
@@ -302,29 +404,66 @@ $('search').addEventListener('submit', async (e) => {
     const results = await searchPlace(q);
     list.innerHTML = '';
     if (!results.length) list.innerHTML = '<li>No results</li>';
-    for (const r of results) {
+    results.forEach((r, k) => {
       const li = document.createElement('li');
       li.tabIndex = 0;
       li.textContent = r.name;
       const go = () => {
-        list.hidden = true;
-        showView('map');
-        if (r.bbox) map.fitBounds([[r.bbox[0], r.bbox[2]], [r.bbox[1], r.bbox[3]]], { maxZoom: 16 });
-        else map.setView([r.lat, r.lon], 15);
-        if (!state.settings.frame.label) {
-          state.settings.frame.label = r.name.split(',')[0].trim().toUpperCase().slice(0, 32);
-          renderSettings();
-        }
+        for (const el of list.children) el.classList.toggle('chosen', el === li);
+        goToPlace(r);
       };
       li.addEventListener('click', go);
       li.addEventListener('keydown', (ev) => ev.key === 'Enter' && go());
       list.appendChild(li);
-    }
-    list.firstElementChild?.focus();
+      if (k === 0) go(); // Enter goes straight to the best match
+    });
+    // only keep the list when there are alternatives to pick from
+    list.hidden = results.length < 2;
   } catch (err) {
     list.innerHTML = `<li class="error">${escapeHtml(err.message)}</li>`;
   }
 });
+
+/** Show a search result and select an area there, ready to generate. */
+function goToPlace(r) {
+  showView('map');
+  state.lastPlace = r;
+  const lat = Number(r.lat), lon = Number(r.lon);
+  let b = null;
+  if (state.settings.areaKm === 'fit' && r.bbox) {
+    // the place's own extent, at least 300 m and at most the map-layer limit
+    const [south, north, west, east] = r.bbox.map(Number);
+    const { width, height } = bboxSizeMeters({ west, east, south, north });
+    if (Math.max(width, height) <= MAX_OSM_SIDE_KM * 1000) {
+      const pad = Math.max(0, 300 - Math.min(width, height)) / 2 / M_PER_DEG;
+      b = { west: west - pad, east: east + pad, south: south - pad, north: north + pad };
+    } else b = areaAround(lat, lon, 10);
+  }
+  b ??= areaAround(lat, lon, state.settings.areaKm === 'fit' ? 2 : state.settings.areaKm);
+  setBBox(b, { fit: true });
+  // fill the frame label, but never overwrite one the user typed
+  const label = state.settings.frame.label;
+  if (!label || label === state.autoLabel) {
+    state.autoLabel = r.name.split(',')[0].trim().toUpperCase().slice(0, 32);
+    state.settings.frame.label = state.autoLabel;
+    renderSettings();
+  }
+  setStatus(`Area set around ${r.name.split(',')[0]}. Adjust it on the map or press Generate.`);
+  quickPreview();
+}
+
+/** Fast low-detail model of the current area (if enabled). */
+function quickPreview() {
+  if (!state.settings.autoPreview || !state.bbox || areaLimits().tooBig) return;
+  if (state.busy) {
+    if (!state.jobDraft) return; // never interrupt a full build
+    state.abort?.abort();
+    clearTimeout(state.previewTimer);
+    state.previewTimer = setTimeout(quickPreview, 250);
+    return;
+  }
+  generate({ draft: true });
+}
 
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -344,6 +483,15 @@ const BINDINGS = {
   'frame-enabled': 'frame.enabled', 'frame-widthMM': 'frame.widthMM', 'frame-heightMM': 'frame.heightMM',
   'frame-label': 'frame.label', 'frame-scaleBar': 'frame.scaleBar', 'frame-northArrow': 'frame.northArrow',
   'frame-textDepthMM': 'frame.textDepthMM',
+  printer: 'printer', bedW: 'bedW', bedD: 'bedD', fitBed: 'fitBed', autoPreview: 'autoPreview',
+};
+// extra actions after some inputs change
+const AFTER = {
+  // typing a width means the user wants that width, not the bed-fitted one
+  widthMM: () => { if (currentBed()) { state.settings.fitBed = false; writeInput($('fitBed'), false); } },
+  printer: () => { state.settings.fitBed = true; writeInput($('fitBed'), true); updateBedPreview(); },
+  bedW: () => updateBedPreview(),
+  bedD: () => updateBedPreview(),
 };
 
 function readInput(el) {
@@ -370,7 +518,7 @@ function bindInput(el, path, after) {
     updateAreaCard();
   });
 }
-for (const [id, path] of Object.entries(BINDINGS)) bindInput($(id), path);
+for (const [id, path] of Object.entries(BINDINGS)) bindInput($(id), path, AFTER[id]);
 $('shape').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-v]');
   if (!b) return;
@@ -393,6 +541,9 @@ function refreshDependents() {
   $('exaggeration').disabled = s.autoExaggeration;
   $('elev-credit').textContent = s.elevation ? ELEVATION_SOURCES[s.elevationSource].attribution + ' · ' : '';
   for (const b of $('shape').querySelectorAll('button')) b.classList.toggle('active', b.dataset.v === s.shape);
+  for (const b of $('area-size').querySelectorAll('button')) b.classList.toggle('active', b.dataset.km === String(s.areaKm));
+  $('printer-custom').hidden = s.printer !== 'custom';
+  for (const el of document.querySelectorAll('[data-needs-printer]')) el.hidden = !s.printer;
   renderBandColors();
 }
 
@@ -595,13 +746,20 @@ function runWorker(input, onProgress) {
   });
 }
 
-$('generate').addEventListener('click', generate);
+$('generate').addEventListener('click', () => generate());
 $('cancel').addEventListener('click', () => state.abort?.abort());
 
-async function generate() {
+async function generate({ draft = false } = {}) {
   if (!state.bbox || state.busy) return;
   const bbox = { ...state.bbox };
   const s = structuredClone(state.settings);
+  state.jobDraft = draft;
+  if (draft) {
+    // quick look: coarse terrain grid and fewer trees; same data, so the full
+    // build afterwards reuses the downloaded map features
+    s.cellMM = Math.max(s.cellMM, 1);
+    s.maxTrees = Math.min(s.maxTrees ?? 9000, 2500);
+  }
   state.abort = new AbortController();
   const signal = state.abort.signal;
   setBusy(true);
@@ -675,16 +833,21 @@ async function generate() {
       { bbox, settings: s, elevation, cols, rows, features, gpx: state.gpx },
       (step, f) => setProgress(0.55 + f * 0.45, step),
     );
-    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s, usedOverture: state.usedOverture };
+    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s, usedOverture: state.usedOverture, draft };
     const parts = coloredParts();
     showView('preview');
     preview.show(parts, msg.stats);
+    updateBedPreview();
     renderStats();
     renderLegend();
-    setStatus(`Model ready in ${((performance.now() - t0) / 1000).toFixed(1)} s.${osmOff ? ' Area too large for map layers: terrain only.' : ''}${overtureNote}`);
-    for (const b of ['export-3mf', 'export-stl', 'export-zip']) $(b).disabled = false;
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    const notes = `${osmOff ? ' Area too large for map layers: terrain only.' : ''}${overtureNote}`;
+    if (draft) setStatus(`Quick preview ready in ${secs} s. Press Generate model for full detail and downloads.${notes}`);
+    else setStatus(`Model ready in ${secs} s.${notes}`);
+    // a draft is for looking at only: export the full-detail model
+    for (const b of ['export-3mf', 'export-stl', 'export-zip']) $(b).disabled = draft;
   } catch (err) {
-    if (signal.aborted) setStatus('Cancelled.');
+    if (signal.aborted) setStatus(draft ? 'Updating preview…' : 'Cancelled.');
     else { console.error(err); setStatus(err.message || String(err), true); }
   } finally {
     state.abort = null;

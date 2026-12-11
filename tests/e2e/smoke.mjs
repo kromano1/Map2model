@@ -123,6 +123,29 @@ try {
   const zip = await download(page, '#export-zip');
   console.log('zip:', zip.name, Object.keys(unzipSync(zip.bytes)).join(', '));
 
+  // printer: fits the width to the bed, warns when a typed width doesn't fit
+  await page.click('.ptabs button[data-tab="model"]');
+  await page.selectOption('#printer', 'bambu-a1mini');
+  check((await page.inputValue('#widthMM')) === '170', 'A1 mini should fit 170 mm, got ' + (await page.inputValue('#widthMM')));
+  await page.fill('#widthMM', '240');
+  await page.dispatchEvent('#widthMM', 'change');
+  check(/Larger than the Bambu Lab A1 mini bed/.test(await page.textContent('#area-card')), 'missing bed warning');
+  check(!(await page.isChecked('#fitBed')), 'typing a width should turn off fitting');
+  await page.selectOption('#printer', '');
+  await page.fill('#widthMM', '150');
+  await page.dispatchEvent('#widthMM', 'change');
+
+  // area size buttons resize around the centre; quick preview builds a draft without downloads
+  await page.click('.ptabs button[data-tab="area"]');
+  await page.click('#area-size button[data-km="0.5"]');
+  await page.waitForFunction(() => /Quick preview ready|rror/.test(document.getElementById('status').textContent) && document.getElementById('cancel').hidden, null, { timeout: 120000 });
+  const card = (await page.textContent('#area-card')).replace(/\s+/g, ' ');
+  check(/Real size ?(499|500) m/.test(card), 'area size button did not resize: ' + card.slice(0, 60));
+  check(await page.isDisabled('#export-3mf'), 'draft preview should not allow downloads');
+  console.log('size + preview:', await page.textContent('#status'));
+  await page.goto(`http://localhost:${PORT}/?area=${[AREA.west, AREA.south, AREA.east, AREA.north].join(',')}`);
+  await page.waitForSelector('#area-card dl');
+
   // 2. circle with elevation bands and a labelled frame (settings change only)
   await page.click('.ptabs button[data-tab="area"]');
   await page.click('#shape button[data-v="circle"]');

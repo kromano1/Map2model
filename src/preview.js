@@ -87,12 +87,41 @@ export class Preview {
     }
     this.size = Math.max(stats.widthMM, stats.heightMM);
     this.maxZ = stats.maxZ;
-    this.plate.scale.set(this.size * 1.3, this.size * 1.3, 1);
+    this.applyPlate();
     const s = this.size;
     this.sun.position.set(-s * 0.6, -s * 0.9, s * 1.4);
     Object.assign(this.sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: s * 4 });
     this.sun.shadow.camera.updateProjectionMatrix();
     this.view('angle');
+  }
+
+  /** Printer bed under the model ({w, d} in mm), or null for a plain plate. */
+  setBed(bed) {
+    const next = bed && bed.w > 0 && bed.d > 0 ? bed : null;
+    const changed = next?.w !== this.bed?.w || next?.d !== this.bed?.d;
+    this.bed = next;
+    this.applyPlate();
+    if (changed) this.view('angle');
+  }
+
+  applyPlate() {
+    if (!this.plate || !this.size) return;
+    this.bedEdge?.removeFromParent();
+    this.bedEdge = null;
+    if (this.bed) {
+      this.plate.scale.set(this.bed.w, this.bed.d, 1);
+      this.plate.material.opacity = 0.55;
+      const edge = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.PlaneGeometry(this.bed.w, this.bed.d)),
+        new THREE.LineBasicMaterial({ color: 0x2f7d5b }),
+      );
+      edge.position.z = 0.02;
+      this.scene.add(edge);
+      this.bedEdge = edge;
+    } else {
+      this.plate.scale.set(this.size * 1.3, this.size * 1.3, 1);
+      this.plate.material.opacity = 0.35;
+    }
   }
 
   setColor(id, color) {
@@ -106,7 +135,8 @@ export class Preview {
 
   view(kind) {
     if (!this.renderer || !this.size) return;
-    const s = this.size;
+    // frame the printer bed too, so you can see how the model sits on it
+    const s = this.bed ? Math.max(this.size, this.bed.w, this.bed.d) * 1.35 : this.size;
     this.controls.target.set(0, 0, this.maxZ / 4);
     if (kind === 'top') this.camera.position.set(0, -0.001, s * 2.6);
     else if (kind === 'front') this.camera.position.set(0, -s * 1.7, this.maxZ + s * 0.12);

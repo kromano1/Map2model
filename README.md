@@ -17,8 +17,17 @@ locally.
 ## Features
 
 **Area**
-- Search (Nominatim), drag a shape on the map, use the current view, or place
-  an exact size (km) at the map centre.
+- Search (Nominatim): press Enter and the area is set around the best match
+  at the chosen **area size** (500 m, 1 km, 2 km, 5 km, 10 km, or the place's
+  own extent), with other matches listed to switch to. A **quick 3D preview**
+  (coarse draft, no downloads) builds right away; Generate makes the full
+  model and reuses the data the preview downloaded.
+- Drag a shape on the map, use the current view, or place an exact size (km)
+  at the map centre.
+- **Printer**: pick your printer (Bambu Lab, Prusa, Creality, Elegoo,
+  Anycubic, or a custom bed) and the model width is fitted to its bed, frame
+  included. The bed is drawn under the model in the 3D preview, and the area
+  card warns when a typed width doesn't fit.
 - Shapes: rectangle, square, circle and hexagon. Everything is clipped exactly
   to the outline.
 - Base maps: OpenStreetMap, OpenTopoMap, Humanitarian.

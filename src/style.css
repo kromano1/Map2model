@@ -95,6 +95,10 @@ label.switch input:focus-visible + span { outline: 2px solid var(--accent); outl
 .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .seg button { flex-direction: column; font-size: 11.5px; padding: 6px 2px; gap: 2px; }
 .seg svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.seg.sizes { grid-template-columns: repeat(3, 1fr); margin-bottom: 6px; }
+.seg.sizes button { font-size: 12.5px; padding: 7px 2px; }
+#printer-custom input { width: 72px; }
+.card .ok { color: var(--accent); }
 .seg button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
 
 /* cards */
@@ -108,6 +112,7 @@ label.switch input:focus-visible + span { outline: 2px solid var(--accent); outl
 #search-results li { padding: 7px 9px; cursor: pointer; font-size: 12.5px; border-bottom: 1px solid var(--line); }
 #search-results li:last-child { border-bottom: 0; }
 #search-results li:hover, #search-results li:focus { background: var(--accent-soft); outline: none; }
+#search-results li.chosen { font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
 
 /* layers */
 .lyr { border: 1px solid var(--line); border-radius: var(--radius); margin: 8px 0; background: var(--raise); }

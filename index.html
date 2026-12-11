@@ -49,6 +49,17 @@
               <button data-v="hexagon" title="Hexagon"><svg viewBox="0 0 24 24"><path d="M4 12 L8 5 H16 L20 12 L16 19 H8 Z" /></svg>Hexagon</button>
             </div>
 
+            <h3>Area size</h3>
+            <div id="area-size" class="seg sizes" role="group" aria-label="Area size">
+              <button type="button" data-km="0.5">500 m</button>
+              <button type="button" data-km="1">1 km</button>
+              <button type="button" data-km="2">2 km</button>
+              <button type="button" data-km="5">5 km</button>
+              <button type="button" data-km="10">10 km</button>
+              <button type="button" data-km="fit" title="Use the extent of the place you searched for">Fit place</button>
+            </div>
+            <label class="switch"><input id="autoPreview" type="checkbox" /><span></span>Quick 3D preview after search</label>
+
             <div class="row">
               <button id="draw" type="button" class="primary">Draw on map</button>
               <button id="use-view" type="button">Use map view</button>
@@ -69,6 +80,36 @@
           <!-- MODEL ------------------------------------------------------- -->
           <section data-pane="model">
             <h3>Size</h3>
+            <label>Printer
+              <select id="printer">
+                <option value="">Not set</option>
+                <optgroup label="Bambu Lab">
+                  <option value="bambu-a1mini">A1 mini (180 × 180)</option>
+                  <option value="bambu-256">A1 / P1S / P1P / X1C (256 × 256)</option>
+                  <option value="bambu-h2d">H2D (325 × 320)</option>
+                </optgroup>
+                <optgroup label="Prusa">
+                  <option value="prusa-mini">MINI (180 × 180)</option>
+                  <option value="prusa-mk4">MK4S / MK3S (250 × 210)</option>
+                  <option value="prusa-core">CORE One (250 × 220)</option>
+                  <option value="prusa-xl">XL (360 × 360)</option>
+                </optgroup>
+                <optgroup label="Creality">
+                  <option value="creality-220">Ender-3 V3 / K1 (220 × 220)</option>
+                  <option value="creality-k1max">K1 Max (300 × 300)</option>
+                </optgroup>
+                <optgroup label="Other">
+                  <option value="elegoo-n4pro">Elegoo Neptune 4 Pro (225 × 225)</option>
+                  <option value="anycubic-k3">Anycubic Kobra 3 (250 × 250)</option>
+                  <option value="custom">Custom bed size…</option>
+                </optgroup>
+              </select>
+            </label>
+            <div id="printer-custom" class="row" hidden>
+              <label class="inline">Bed <input id="bedW" type="number" min="50" max="1000" step="1" /> ×
+                <input id="bedD" type="number" min="50" max="1000" step="1" /> mm</label>
+            </div>
+            <label class="switch" data-needs-printer><input id="fitBed" type="checkbox" /><span></span>Fit the model to the bed</label>
             <label>Model width <span class="unit">mm</span><input id="widthMM" type="number" min="30" max="500" step="5" /></label>
             <label>Base thickness <span class="unit">mm</span><input id="baseMM" type="number" min="0.6" max="20" step="0.2" /></label>
             <label>Detail
@@ -95,7 +136,7 @@
               </label>
               <label>Elevation data
                 <select id="elevationSource">
-                  <option value="auto">Auto: sharpest (to ~1 m)</option>
+                  <option value="auto">Auto (sharpest)</option>
                   <option value="aws">Terrain Tiles on AWS</option>
                   <option value="mapterhorn">Mapterhorn 30 m</option>
                 </select>

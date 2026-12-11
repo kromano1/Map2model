@@ -3,7 +3,7 @@
 
 export const ELEVATION_SOURCES = {
   auto: {
-    label: 'Auto: sharpest available',
+    label: 'Auto (sharpest available)',
     url: (z, x, y) => `https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`,
     tileSize: 512,
     maxZoom: 18,
