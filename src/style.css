@@ -95,7 +95,8 @@ label.switch input:focus-visible + span { outline: 2px solid var(--accent); outl
 .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .seg button { flex-direction: column; font-size: 11.5px; padding: 6px 2px; gap: 2px; }
 .seg svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; }
-.seg.sizes { grid-template-columns: repeat(3, 1fr); margin-bottom: 6px; }
+.seg.sizes { grid-template-columns: repeat(4, 1fr); margin-bottom: 6px; }
+.seg.sizes button[data-km="best"] { font-weight: 600; }
 .seg.sizes button { font-size: 12.5px; padding: 7px 2px; }
 #printer-custom input { width: 72px; }
 .card .ok { color: var(--accent); }
@@ -159,7 +160,11 @@ label.switch input:focus-visible + span { outline: 2px solid var(--accent); outl
 .legend h4 { margin: 0 0 6px; font-size: 13px; }
 .legend label { margin: 3px 0; justify-content: flex-start; gap: 7px; cursor: pointer; }
 .legend i { width: 13px; height: 13px; border-radius: 3px; display: inline-block; border: 1px solid #0002; }
-.legend .slot { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; padding-left: 10px; }
+.legend .slot { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 20px; padding: 0 6px; margin-left: auto; border-radius: 9px; text-align: center; font-size: 11px; line-height: 18px; font-weight: 600; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+.leaflet-tooltip.size-tip { background: rgba(20, 26, 24, .86); color: #fff; border: 0; border-radius: 6px; box-shadow: none; font: 600 12px/1.35 system-ui, sans-serif; padding: 5px 8px; text-align: center; }
+.leaflet-tooltip.size-tip::before { display: none; }
+.leaflet-tooltip.size-tip .bad { color: #ff9b8f; }
+.leaflet-tooltip.size-tip .good { color: #8fe0b5; }
 
 @media (max-width: 760px) {
   #app { flex-direction: column-reverse; height: auto; min-height: 100%; }

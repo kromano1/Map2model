@@ -2,6 +2,7 @@ import 'leaflet/dist/leaflet.css';
 import './style.css';
 import L from 'leaflet';
 import { searchPlace } from './data/geocode.js';
+import { bestView } from './data/bestview.js';
 import { buildQuery, fetchOverpass, parseOverpass } from './data/overpass.js';
 import { fetchElevationGrid, ELEVATION_SOURCES } from './data/elevation.js';
 import { fetchOvertureBuildings, mergeOverture, overtureTileCount, MAX_OVERTURE_TILES, OVERTURE_ATTRIBUTION } from './data/overture.js';
@@ -11,6 +12,7 @@ import { SHAPES } from './geo/outline.js';
 import { gridSize, DEFAULTS } from './mesh/build.js';
 import { writeSTL, writeSTLZip } from './export/stl.js';
 import { write3MF } from './export/threemf.js';
+import { assignFilaments } from './export/filaments.js';
 import { Preview } from './preview.js';
 
 const MAX_OSM_SIDE_KM = 12; // keep the public Overpass servers happy
@@ -90,7 +92,9 @@ function defaultSettings() {
     layers: { roofs: true, overtureHeights: true, overtureExtra: true, paths: false, parkPaths: true, piers: true, forestTrees: true, ...Object.fromEntries(LAYERS.map((l) => [l.id, l.on])) },
     colors: { ...DEFAULT_COLORS },
     bandColors: [...DEFAULT_BANDS],
-    areaKm: 2,
+    areaKm: 'best',
+    filaments: 4,
+    slicer: 'bambu',
     autoPreview: true,
     printer: '',
     bedW: 220,
@@ -102,25 +106,32 @@ function defaultSettings() {
 // Printable area of common printers (mm). Values are the bed sizes the
 // makers publish; a small margin is kept free when fitting.
 const PRINTERS = {
-  'bambu-a1mini': { name: 'Bambu Lab A1 mini', w: 180, d: 180 },
-  'bambu-256': { name: 'Bambu Lab A1 / P1 / X1', w: 256, d: 256 },
-  'bambu-h2d': { name: 'Bambu Lab H2D', w: 325, d: 320 },
-  'prusa-mini': { name: 'Prusa MINI', w: 180, d: 180 },
-  'prusa-mk4': { name: 'Prusa MK4S', w: 250, d: 210 },
-  'prusa-core': { name: 'Prusa CORE One', w: 250, d: 220 },
-  'prusa-xl': { name: 'Prusa XL', w: 360, d: 360 },
-  'creality-220': { name: 'Creality Ender-3 V3 / K1', w: 220, d: 220 },
-  'creality-k1max': { name: 'Creality K1 Max', w: 300, d: 300 },
-  'elegoo-n4pro': { name: 'Elegoo Neptune 4 Pro', w: 225, d: 225 },
-  'anycubic-k3': { name: 'Anycubic Kobra 3', w: 250, d: 250 },
+  'bambu-a1mini': { name: 'Bambu Lab A1 mini', w: 180, d: 180, h: 180, slicer: 'bambu' },
+  'bambu-a1': { name: 'Bambu Lab A1', w: 256, d: 256, h: 256, slicer: 'bambu' },
+  'bambu-p1': { name: 'Bambu Lab P1P / P1S', w: 256, d: 256, h: 256, slicer: 'bambu' },
+  'bambu-p2s': { name: 'Bambu Lab P2S', w: 256, d: 256, h: 256, slicer: 'bambu' },
+  'bambu-x1': { name: 'Bambu Lab X1 Carbon / X1E', w: 256, d: 256, h: 256, slicer: 'bambu' },
+  'bambu-h2s': { name: 'Bambu Lab H2S', w: 340, d: 320, h: 340, slicer: 'bambu' },
+  'bambu-h2d': { name: 'Bambu Lab H2D', w: 325, d: 320, h: 325, slicer: 'bambu' },
+  'bambu-h2c': { name: 'Bambu Lab H2C', w: 330, d: 320, h: 320, slicer: 'bambu' },
+  'prusa-mini': { name: 'Prusa MINI', w: 180, d: 180, h: 180, slicer: 'generic' },
+  'prusa-mk4': { name: 'Prusa MK4S', w: 250, d: 210, h: 220, slicer: 'generic' },
+  'prusa-core': { name: 'Prusa CORE One', w: 250, d: 220, h: 270, slicer: 'generic' },
+  'prusa-xl': { name: 'Prusa XL', w: 360, d: 360, h: 360, slicer: 'generic' },
+  'creality-220': { name: 'Creality Ender-3 V3 / K1', w: 220, d: 220, h: 250, slicer: 'bambu' },
+  'creality-k1max': { name: 'Creality K1 Max', w: 300, d: 300, h: 300, slicer: 'bambu' },
+  'elegoo-n4pro': { name: 'Elegoo Neptune 4 Pro', w: 225, d: 225, h: 265, slicer: 'bambu' },
+  'anycubic-k3': { name: 'Anycubic Kobra 3', w: 250, d: 250, h: 260, slicer: 'bambu' },
 };
+// older saved projects used one id for the 256 mm Bambu printers
+const PRINTER_ALIASES = { 'bambu-256': 'bambu-x1' };
 const BED_MARGIN_MM = 5;
 
 /** The selected printer's bed, or null. */
 function currentBed(s = state.settings) {
   if (!s.printer) return null;
   if (s.printer === 'custom') return { name: 'Custom bed', w: s.bedW, d: s.bedD };
-  return PRINTERS[s.printer] ?? null;
+  return PRINTERS[PRINTER_ALIASES[s.printer] ?? s.printer] ?? null;
 }
 
 /** Print footprint (mm, frame included) for the current area and width. */
@@ -150,6 +161,7 @@ function fitsBed(fp, bed) {
   return (fp.w <= W + 0.5 && fp.d <= D + 0.5) || (fp.w <= D + 0.5 && fp.d <= W + 0.5);
 }
 
+const PRESET_NAMES = { city: 'City', town: 'Town', landscape: 'Landscape', mountain: 'Mountain' };
 const PRESETS = {
   city: { cellMM: 0.35, buildingScale: 1.5, minBuildingMM: 0.8, colorMode: 'single', smoothing: 1, layers: { buildings: true, roofs: true, roads: true, paths: false, rail: false, water: true, green: true, sand: false, trees: true }, hintKm: 1.5 },
   town: { cellMM: 0.5, buildingScale: 2.5, minBuildingMM: 0.6, roadScale: 0.8, colorMode: 'single', smoothing: 1, layers: { buildings: true, roofs: false, roads: true, paths: false, rail: true, water: true, green: true, sand: false, trees: true }, hintKm: 5 },
@@ -157,6 +169,7 @@ const PRESETS = {
   mountain: { cellMM: 0.5, colorMode: 'bands', bandCount: 5, smoothing: 1, autoExaggeration: true, layers: { buildings: false, roads: false, paths: false, rail: false, water: true, green: false, sand: false, trees: false }, frame: { enabled: true, scaleBar: true, northArrow: true }, hintKm: 20 },
 };
 
+let drawing = false; // dragging out an area on the map
 const state = {
   bbox: null,
   settings: defaultSettings(),
@@ -240,9 +253,40 @@ function setBBox(b, { fit = false } = {}) {
 function drawShape() {
   shapeLayer?.remove();
   if (!state.bbox) return;
+  const tip = sizeTip(state.bbox);
   shapeLayer = L.polygon(shapeLatLngs(state.bbox, state.settings.shape), {
-    color: '#2f7d5b', weight: 2.5, fillOpacity: 0.07, dashArray: state.busy ? '6 6' : null,
+    color: tip.ok ? '#2f7d5b' : '#c0392b', weight: 2.5, fillOpacity: 0.07, dashArray: state.busy ? '6 6' : null,
   }).addTo(map);
+  shapeLayer.bindTooltip(tip.html, { permanent: true, direction: 'center', className: 'size-tip', opacity: 0.95 });
+}
+
+/**
+ * What an area would print as with the current settings: model width (bed-
+ * fitted when that's on), print size, scale, and whether it fits the printer.
+ */
+function sizeTip(b) {
+  const s = state.settings;
+  const n = normalizeBBox(b, s.shape);
+  const { width, height } = bboxSizeMeters(n);
+  const aspect = height / width;
+  const fr = s.frame.enabled ? 2 * s.frame.widthMM : 0;
+  const bed = currentBed(s);
+  let wMM = s.widthMM;
+  if (bed && s.fitBed) {
+    const W = bed.w - 2 * BED_MARGIN_MM, D = bed.d - 2 * BED_MARGIN_MM;
+    const fit = (bw, bd) => Math.min(bw - fr, (bd - fr) / aspect);
+    wMM = Math.max(30, Math.min(500, Math.floor(Math.max(fit(W, D), fit(D, W)))));
+  }
+  const fp = { w: wMM + fr, d: aspect * wMM + fr };
+  const ok = !bed || fitsBed(fp, bed);
+  const mPerMM = width / wMM;
+  const lines = [
+    `${fmtKm(width)} × ${fmtKm(height)}`,
+    `${fp.w.toFixed(0)} × ${fp.d.toFixed(0)} mm · 1:${Math.round(mPerMM * 1000).toLocaleString()}`,
+  ];
+  if (bed) lines.push(ok ? `<span class="good">✓ fits ${escapeHtml(bed.name.replace('Bambu Lab ', ''))}</span>` : `<span class="bad">✗ too big for ${escapeHtml(bed.name.replace('Bambu Lab ', ''))}</span>`);
+  if (s.layers.buildings && mPerMM > 40) lines.push('<span class="bad">small buildings will be tiny</span>');
+  return { ok, html: lines.join('<br>') };
 }
 
 const fmtKm = (m) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 1 : 2)} km` : `${Math.round(m)} m`);
@@ -268,13 +312,17 @@ function bedLine() {
   const fp = printFootprint();
   if (!bed || !fp) return '';
   const ok = fitsBed(fp, bed);
-  return ok
+  const tall = state.result && bed.h && state.result.stats.maxZ > bed.h - 1
+    ? `<p class="error">The last model is ${state.result.stats.maxZ.toFixed(0)} mm tall; the ${escapeHtml(bed.name)} prints up to ${bed.h} mm. Lower the building height scale or exaggeration.</p>`
+    : '';
+  return tall + (ok
     ? `<p class="ok">✓ Fits the ${escapeHtml(bed.name)} bed (${bed.w} × ${bed.d} mm).</p>`
-    : `<p class="error">Larger than the ${escapeHtml(bed.name)} bed (${bed.w} × ${bed.d} mm). Turn on “Fit the model to the bed” or lower the model width.</p>`;
+    : `<p class="error">Larger than the ${escapeHtml(bed.name)} bed (${bed.w} × ${bed.d} mm). Turn on “Fit the model to the bed” or lower the model width.</p>`);
 }
 
 function updateAreaCard() {
   const card = $('area-card');
+  if (state.bbox && !drawing) drawShape(); // keep the size label on the map current
   if (!state.bbox) {
     card.innerHTML = '<p class="muted">Draw an area on the map, search for a place, or open a project.</p>';
     $('generate').disabled = true;
@@ -304,7 +352,6 @@ function updateAreaCard() {
 }
 
 // drawing with pointer events (mouse, pen and touch)
-let drawing = false;
 function setDrawing(on) {
   drawing = on;
   $('map').classList.toggle('drawing', on);
@@ -338,7 +385,9 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawing)
     if (!start) return;
     const b = normalizeBBox(boundsOf(start, map.mouseEventToLatLng(e)), state.settings.shape);
     temp?.remove();
-    temp = L.polygon(shapeLatLngs(b, state.settings.shape), { color: '#2f7d5b', weight: 2, dashArray: '4 4', fillOpacity: 0.05 }).addTo(map);
+    const tip = sizeTip(b);
+    temp = L.polygon(shapeLatLngs(b, state.settings.shape), { color: tip.ok ? '#2f7d5b' : '#c0392b', weight: 2, dashArray: '4 4', fillOpacity: 0.05 }).addTo(map);
+    temp.bindTooltip(tip.html, { permanent: true, direction: 'center', className: 'size-tip' }).openTooltip();
   });
   el.addEventListener('pointerup', (e) => {
     if (!start) return;
@@ -369,7 +418,7 @@ $('area-size').addEventListener('click', (e) => {
   const s = state.settings;
   s.areaKm = b.dataset.km === 'fit' ? 'fit' : parseFloat(b.dataset.km);
   refreshDependents();
-  if (s.areaKm === 'fit') {
+  if (s.areaKm === 'fit' || s.areaKm === 'best') {
     if (state.lastPlace) goToPlace(state.lastPlace);
     return;
   }
@@ -430,7 +479,14 @@ function goToPlace(r) {
   state.lastPlace = r;
   const lat = Number(r.lat), lon = Number(r.lon);
   let b = null;
-  if (state.settings.areaKm === 'fit' && r.bbox) {
+  let km = state.settings.areaKm;
+  let best = null;
+  if (km === 'best') {
+    best = bestView(r);
+    applyPreset(best.preset);
+    km = best.km;
+  }
+  if (km === 'fit' && r.bbox) {
     // the place's own extent, at least 300 m and at most the map-layer limit
     const [south, north, west, east] = r.bbox.map(Number);
     const { width, height } = bboxSizeMeters({ west, east, south, north });
@@ -439,7 +495,7 @@ function goToPlace(r) {
       b = { west: west - pad, east: east + pad, south: south - pad, north: north + pad };
     } else b = areaAround(lat, lon, 10);
   }
-  b ??= areaAround(lat, lon, state.settings.areaKm === 'fit' ? 2 : state.settings.areaKm);
+  b ??= areaAround(lat, lon, km === 'fit' ? 2 : km);
   setBBox(b, { fit: true });
   // fill the frame label, but never overwrite one the user typed
   const label = state.settings.frame.label;
@@ -448,7 +504,9 @@ function goToPlace(r) {
     state.settings.frame.label = state.autoLabel;
     renderSettings();
   }
-  setStatus(`Area set around ${r.name.split(',')[0]}. Adjust it on the map or press Generate.`);
+  const place = r.name.split(',')[0];
+  if (best) setStatus(`Best view for ${place} (${best.what}): ${PRESET_NAMES[best.preset]} preset${typeof best.km === 'number' ? `, ${best.km} km` : ''}. Adjust it on the map or press Generate.`);
+  else setStatus(`Area set around ${place}. Adjust it on the map or press Generate.`);
   quickPreview();
 }
 
@@ -484,12 +542,22 @@ const BINDINGS = {
   'frame-label': 'frame.label', 'frame-scaleBar': 'frame.scaleBar', 'frame-northArrow': 'frame.northArrow',
   'frame-textDepthMM': 'frame.textDepthMM',
   printer: 'printer', bedW: 'bedW', bedD: 'bedD', fitBed: 'fitBed', autoPreview: 'autoPreview',
+  filaments: 'filaments', slicer: 'slicer',
 };
 // extra actions after some inputs change
 const AFTER = {
   // typing a width means the user wants that width, not the bed-fitted one
   widthMM: () => { if (currentBed()) { state.settings.fitBed = false; writeInput($('fitBed'), false); } },
-  printer: () => { state.settings.fitBed = true; writeInput($('fitBed'), true); updateBedPreview(); },
+  printer: () => {
+    const s = state.settings;
+    s.fitBed = true;
+    writeInput($('fitBed'), true);
+    const bed = currentBed();
+    if (bed?.slicer) { s.slicer = bed.slicer; writeInput($('slicer'), s.slicer); }
+    updateBedPreview();
+    renderLegend();
+  },
+  filaments: () => renderLegend(),
   bedW: () => updateBedPreview(),
   bedD: () => updateBedPreview(),
 };
@@ -635,17 +703,23 @@ function renderSettings() {
   updateAreaCard();
 }
 
-$('preset').addEventListener('change', (e) => {
-  const p = PRESETS[e.target.value];
-  e.target.value = '';
-  if (!p) return;
+function applyPreset(name) {
+  const p = PRESETS[name];
+  if (!p) return null;
   const { hintKm, layers, frame, ...rest } = p;
   Object.assign(state.settings, rest);
   Object.assign(state.settings.layers, layers);
   if (frame) Object.assign(state.settings.frame, frame);
   renderSettings();
-  setStatus(`Preset applied. Works best for areas around ${hintKm} km wide.`);
+  return p;
+}
+
+$('preset').addEventListener('change', (e) => {
+  const p = applyPreset(e.target.value);
+  e.target.value = '';
+  if (p) setStatus(`Preset applied. Works best for areas around ${p.hintKm} km wide.`);
 });
+
 
 // ------------------------------------------------------------------ GPX
 $('gpx').addEventListener('change', async (e) => {
@@ -840,6 +914,7 @@ async function generate({ draft = false } = {}) {
     updateBedPreview();
     renderStats();
     renderLegend();
+    updateAreaCard(); // printer height check needs the new model
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     const notes = `${osmOff ? ' Area too large for map layers: terrain only.' : ''}${overtureNote}`;
     if (draft) setStatus(`Quick preview ready in ${secs} s. Press Generate model for full detail and downloads.${notes}`);
@@ -929,14 +1004,31 @@ function renderLegend() {
   if (!state.result) return;
   const el = $('legend');
   el.hidden = false;
-  el.innerHTML = '<h4>Parts <span class="muted">(3MF order)</span></h4>';
-  coloredParts().forEach((p, k) => {
+  const { slotOf, filaments } = filamentPlan();
+  const n = state.settings.filaments;
+  el.innerHTML = `<h4>Parts <span class="muted">→ filament${filaments.length < visibleParts().length ? ` (shared to fit ${n})` : ''}</span></h4>`;
+  for (const p of coloredParts()) {
     const lab = document.createElement('label');
     const visible = preview.meshes.get(p.id)?.visible ?? true;
-    lab.innerHTML = `<input type="checkbox" ${visible ? 'checked' : ''} /><i style="background:${p.color}"></i>${escapeHtml(p.label)}<span class="slot">${k + 1}</span>`;
-    lab.querySelector('input').addEventListener('change', (e) => preview.setVisible(p.id, e.target.checked));
+    const slot = slotOf.get(p.id);
+    const fil = filaments.find((f) => f.slot === slot);
+    lab.innerHTML = `<input type="checkbox" ${visible ? 'checked' : ''} /><i style="background:${p.color}"></i>${escapeHtml(p.label)}`
+      + (visible && slot ? `<span class="slot" title="Filament ${slot}" style="background:${fil.color};color:${textOn(fil.color)}">${slot}</span>` : '<span class="slot">–</span>');
+    lab.querySelector('input').addEventListener('change', (e) => { preview.setVisible(p.id, e.target.checked); renderLegend(); });
     el.appendChild(lab);
-  });
+  }
+}
+
+/** Which filament slot each visible part prints with. */
+function filamentPlan() {
+  return assignFilaments(visibleParts(), state.settings.filaments || 4);
+}
+
+/** Black or white text, whichever reads better on a colour. */
+function textOn(hex) {
+  const h = hex.replace('#', '');
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#111' : '#fff';
 }
 
 // ------------------------------------------------------------------ export
@@ -964,8 +1056,16 @@ $('export-zip').addEventListener('click', () => {
   download(writeSTLZip(visibleParts(), baseName()), `${baseName()}_parts.zip`, 'application/zip');
 });
 $('export-3mf').addEventListener('click', () => {
-  const parts = visibleParts().map((p) => ({ name: p.label, color: p.color, mesh: p.mesh }));
-  download(write3MF(parts, { title: baseName(), attribution: attribution() }), `${baseName()}.3mf`, 'model/3mf');
+  const { slotOf, filaments } = filamentPlan();
+  // a merged slot prints in its group's colour, so show that colour too
+  const parts = visibleParts().map((p) => {
+    const slot = slotOf.get(p.id);
+    return { name: p.label, color: filaments.find((f) => f.slot === slot)?.color ?? p.color, slot, mesh: p.mesh };
+  });
+  const s = state.settings;
+  download(write3MF(parts, { title: baseName(), attribution: attribution(), slicer: s.slicer, bed: currentBed() }), `${baseName()}.3mf`, 'model/3mf');
+  setStatus(`3MF saved with ${filaments.length} filament${filaments.length === 1 ? '' : 's'}: `
+    + filaments.map((f) => `${f.slot} = ${f.parts.join(' + ')}`).join(' · ') + '.');
 });
 /** Parts hidden in the preview legend are left out of exports too. */
 const visibleParts = () => coloredParts().filter((p) => preview.meshes.get(p.id)?.visible !== false);

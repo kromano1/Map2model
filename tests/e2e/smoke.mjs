@@ -113,6 +113,10 @@ try {
   const xml = strFromU8(unzipSync(m3.bytes)['3D/3dmodel.model']);
   const objects = [...xml.matchAll(/<object id="\d+" name="([^"]+)"/g)].map((m) => m[1]);
   console.log('3mf:', m3.name, objects.join(' | '));
+  const cfg = strFromU8(unzipSync(m3.bytes)['Metadata/model_settings.config'] ?? new Uint8Array());
+  const slots = [...cfg.matchAll(/<part[\s\S]*?key="extruder" value="(\d+)"/g)].map((m) => +m[1]);
+  console.log('filament slots:', slots.join(','));
+  check(slots.length === objects.length - 1 && Math.max(...slots) <= 4, 'parts should be assigned to at most 4 filament slots');
   for (const want of ['Terrain', 'Parks', 'Water', 'Roads', 'Trees', 'Buildings']) {
     check(objects.some((o) => o.startsWith(want)), '3MF missing part ' + want);
   }

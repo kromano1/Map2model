@@ -24,10 +24,27 @@ locally.
   model and reuses the data the preview downloaded.
 - Drag a shape on the map, use the current view, or place an exact size (km)
   at the map centre.
-- **Printer**: pick your printer (Bambu Lab, Prusa, Creality, Elegoo,
-  Anycubic, or a custom bed) and the model width is fitted to its bed, frame
-  included. The bed is drawn under the model in the 3D preview, and the area
-  card warns when a typed width doesn't fit.
+- **Best view** (default area size): picks the size and preset from the kind
+  of place you search for. A city gets its 2 km centre with the City preset, a
+  town its 3 km centre with the Town preset, a village 1.5 km, a mountain
+  6 km with the Mountain preset, and a park or landmark its own outline.
+  Population decides between city, town and village when known.
+- **Printer**: the whole Bambu Lab line-up (A1 mini, A1, P1P/P1S, P2S,
+  X1 Carbon/X1E, H2S, H2D, H2C) plus Prusa, Creality, Elegoo, Anycubic, or a
+  custom bed. The model width is fitted to the bed, frame included; the bed
+  is drawn in the 3D preview; the area card warns when a typed width doesn't
+  fit or the model is taller than the printer can print.
+- **Size label on the map**: while you draw and afterwards, the area shows its
+  real size, print size, scale and whether it fits your printer (outline turns
+  red when it doesn't).
+- **Filaments**: set how many you have (4 = one AMS / AMS lite). Each part is
+  assigned a filament slot; with more parts than filaments, similar colours
+  share one (parks + trees, buildings + frame text, terrain + roads + frame).
+  The legend shows each part's slot.
+- **Bambu Studio / OrcaSlicer ready 3MF**: the file carries
+  `Metadata/model_settings.config` with each part's filament ("extruder"),
+  which Bambu Studio and OrcaSlicer read from any 3MF, so parts arrive
+  assigned to AMS slots. The model is centred on the selected bed.
 - Shapes: rectangle, square, circle and hexagon. Everything is clipped exactly
   to the outline.
 - Base maps: OpenStreetMap, OpenTopoMap, Humanitarian.

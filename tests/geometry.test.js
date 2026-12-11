@@ -338,11 +338,75 @@ describe('full model + exporters', () => {
     const parts = run().parts;
     const zip = write3MF(parts.map((p) => ({ name: p.label, mesh: p.mesh, color: '#123456' })), { title: 'Test & <check>' });
     const files = unzipSync(zip);
-    expect(Object.keys(files).sort()).toEqual(['3D/3dmodel.model', '[Content_Types].xml', '_rels/.rels']);
+    expect(Object.keys(files).sort()).toEqual(['3D/3dmodel.model', 'Metadata/model_settings.config', '[Content_Types].xml', '_rels/.rels']);
     const xml = strFromU8(files['3D/3dmodel.model']);
     expect((xml.match(/<object /g) ?? []).length).toBe(parts.length + 1);
     expect(xml).toContain('Test &amp; &lt;check&gt;');
     expect(xml).toContain('displaycolor="#123456FF"');
+  });
+
+  it('assigns parts to filament slots for Bambu Studio and centres on the bed', () => {
+    const parts = run().parts;
+    const zip = write3MF(parts.map((p, k) => ({ name: p.label, mesh: p.mesh, color: '#123456', slot: (k % 3) + 1 })), { title: 'T', slicer: 'bambu', bed: { w: 256, d: 256 } });
+    const files = unzipSync(zip);
+    const xml = strFromU8(files['3D/3dmodel.model']);
+    const cfg = strFromU8(files['Metadata/model_settings.config']);
+    // Bambu Studio: no material colours (they'd become triangle painting), filament per part instead
+    expect(xml).not.toContain('basematerials');
+    expect(xml).toContain('transform="1 0 0 0 1 0 0 0 1 128 128 0"');
+    const parent = xml.match(/<object id="(\d+)"[^>]*><components>/)[1];
+    expect(cfg).toContain(`<object id="${parent}">`);
+    const partIds = [...cfg.matchAll(/<part id="(\d+)"/g)].map((m) => +m[1]);
+    const objIds = [...xml.matchAll(/<object id="(\d+)"[^>]*><mesh>/g)].map((m) => +m[1]);
+    expect(partIds).toEqual(objIds); // parts are matched to mesh objects by id
+    const slots = [...cfg.matchAll(/<part[\s\S]*?key="extruder" value="(\d+)"/g)].map((m) => +m[1]);
+    expect(slots).toEqual(parts.map((_, k) => (k % 3) + 1));
+  });
+});
+
+describe('filament slots', async () => {
+  const { assignFilaments } = await import('../src/export/filaments.js');
+  const parts = [
+    { id: 'terrain', label: 'Terrain', color: '#d8ccb0' },
+    { id: 'green', label: 'Parks', color: '#6aa35a' },
+    { id: 'water', label: 'Water', color: '#3f86c6' },
+    { id: 'roads', label: 'Roads', color: '#4a4f55' },
+    { id: 'trees', label: 'Trees', color: '#3f7a3a' },
+    { id: 'buildings', label: 'Buildings', color: '#f2f0ea' },
+    { id: 'frame', label: 'Frame', color: '#2f3a35' },
+    { id: 'text', label: 'Frame text', color: '#f4f1e8' },
+  ];
+  it('gives every part its own slot when there are enough', () => {
+    const { filaments } = assignFilaments(parts, 16);
+    expect(filaments).toHaveLength(8);
+  });
+  it('merges the closest colours to fit 4 AMS slots', () => {
+    const { slotOf, filaments } = assignFilaments(parts, 4);
+    expect(filaments).toHaveLength(4);
+    expect(slotOf.get('trees')).toBe(slotOf.get('green'));
+    expect(slotOf.get('text')).toBe(slotOf.get('buildings'));
+    expect(slotOf.get('frame')).toBe(slotOf.get('roads'));
+    expect(slotOf.get('terrain')).toBe(1);
+    expect(new Set(slotOf.values())).toEqual(new Set([1, 2, 3, 4]));
+  });
+  it('prints everything with one filament if asked', () => {
+    const { slotOf } = assignFilaments(parts, 1);
+    expect(new Set(slotOf.values())).toEqual(new Set([1]));
+  });
+});
+
+describe('best view for a search result', async () => {
+  const { bestView } = await import('../src/data/bestview.js');
+  it('picks a city centre, a whole town, a mountain or a landmark outline', () => {
+    expect(bestView({ kind: 'city', category: 'boundary' })).toMatchObject({ km: 2, preset: 'city' });
+    expect(bestView({ kind: 'town', category: 'place' })).toMatchObject({ km: 3, preset: 'town' });
+    expect(bestView({ kind: 'peak', category: 'natural' })).toMatchObject({ preset: 'mountain' });
+    expect(bestView({ kind: 'park', category: 'leisure' })).toMatchObject({ km: 'fit', preset: 'city' });
+    expect(bestView({ kind: 'state', category: 'boundary' })).toMatchObject({ km: 10, preset: 'landscape' });
+    // population beats the administrative label
+    expect(bestView({ kind: 'city', category: 'boundary', population: 3005 })).toMatchObject({ preset: 'town', km: 1.5 });
+    expect(bestView({ kind: 'city', category: 'boundary', population: 20000 })).toMatchObject({ preset: 'town', km: 3 });
+    expect(bestView({ kind: 'town', category: 'place', population: 120000 })).toMatchObject({ preset: 'city', km: 2 });
   });
 });
 
