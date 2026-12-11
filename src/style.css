@@ -130,6 +130,9 @@ label.switch input:focus-visible + span { outline: 2px solid var(--accent); outl
 .actions { border-top: 1px solid var(--line); padding: 10px 16px 6px; background: var(--panel); }
 .meta { padding: 0 16px 12px; background: var(--panel); }
 .overlay h4 { user-select: none; }
+/* a label with its control on a full-width line underneath */
+label.stack { flex-direction: column; align-items: stretch; gap: 4px; }
+label.stack > select { width: 100%; }
 .actions .exports button { font-size: 12.5px; }
 #status { font-size: 12.5px; margin: 0 0 4px; color: var(--muted); min-height: 1em; }
 #status.error { color: var(--danger); }
