@@ -94,6 +94,7 @@ function defaultSettings() {
     colors: { ...DEFAULT_COLORS },
     bandColors: [...DEFAULT_BANDS],
     areaKm: 'best',
+    areaFollowsMap: true,
     filaments: 4,
     slicer: 'bambu',
     autoPreview: true,
@@ -280,7 +281,120 @@ function drawShape() {
   shapeLayer = L.polygon(shapeLatLngs(state.bbox, state.settings.shape), {
     color: tip.ok ? '#2f7d5b' : '#c0392b', weight: 2.5, fillOpacity: 0.07, dashArray: state.busy ? '6 6' : null,
   }).addTo(map);
-  shapeLayer.bindTooltip(tip.html, { permanent: true, direction: 'center', className: 'size-tip', opacity: 0.95 });
+  shapeLayer.bindTooltip(tip.html, { permanent: true, direction: 'center', className: 'size-tip', opacity: 0.95, offset: [0, 46] });
+  updateHandles();
+}
+
+/** Cheap redraw while something is being dragged; setBBox does the rest at the end. */
+function previewArea(b, { label = false } = {}) {
+  state.bbox = b;
+  if (!shapeLayer) return;
+  shapeLayer.setLatLngs(shapeLatLngs(b, state.settings.shape));
+  shapeLayer.getTooltip()?.setLatLng([(b.south + b.north) / 2, (b.west + b.east) / 2]);
+  if (label) shapeLayer.setTooltipContent(sizeTip(b).html);
+  updateHandles();
+}
+
+// ---- handles on the area: move (centre) and resize (corners) ----
+const handles = { layer: L.layerGroup(), move: null, corners: [] };
+const MOVE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 3h-2v4h-2V5H9zm0 20l-3-3h2v-4h2v4h2zM2 12l3-3v2h4v2H5v2zm20 0l-3 3v-2h-4v-2h4V9z"/></svg>';
+const RESIZE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7L8.5 6.5l9 9L20 13v7h-7l2.5-2.5-9-9L4 11z"/></svg>';
+
+function areaCentre(b) {
+  return L.latLng((b.south + b.north) / 2, (b.west + b.east) / 2);
+}
+/** An area of the given half-size in metres around a centre. */
+function areaFromCentre(c, halfW, halfH) {
+  const dLat = halfH / M_PER_DEG;
+  const dLon = halfW / (M_PER_DEG * cosLat(c.lat));
+  return { west: c.lng - dLon, east: c.lng + dLon, south: c.lat - dLat, north: c.lat + dLat };
+}
+
+function makeHandles() {
+  const mk = (cls, html, title) => L.marker([0, 0], {
+    draggable: true, keyboard: true, title, zIndexOffset: 1000,
+    icon: L.divIcon({ className: `area-handle ${cls}`, html, iconSize: [34, 34], iconAnchor: [17, 17] }),
+  });
+  // move: drag the centre; arrow keys nudge by a tenth of the area
+  handles.move = mk('move', MOVE_ICON, 'Drag to move the area (arrow keys nudge it)');
+  let size = null;
+  handles.move.on('dragstart', () => { const { width, height } = bboxSizeMeters(state.bbox); size = { halfW: width / 2, halfH: height / 2 }; });
+  handles.move.on('drag', (e) => previewArea(areaFromCentre(e.target.getLatLng(), size.halfW, size.halfH), { label: true }));
+  handles.move.on('dragend', () => setBBox(state.bbox));
+  handles.move.on('add', () => {
+    handles.move.getElement()?.addEventListener('keydown', (e) => {
+      const step = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+      if (!step || !state.bbox) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const b = state.bbox;
+      const dx = ((b.east - b.west) / 10) * step[0], dy = ((b.north - b.south) / 10) * step[1];
+      setBBox({ west: b.west + dx, east: b.east + dx, south: b.south + dy, north: b.north + dy });
+      handles.move.getElement()?.focus();
+    });
+  });
+  // resize: any corner, around the centre, keeping the shape's proportions
+  handles.corners = ['nw', 'ne', 'se', 'sw'].map((corner) => {
+    const h = mk(`resize ${corner}`, RESIZE_ICON, 'Drag to resize the area');
+    let centre = null;
+    h.on('dragstart', () => { centre = areaCentre(state.bbox); });
+    h.on('drag', (e) => {
+      const p = e.target.getLatLng();
+      const aspect = SHAPES[state.settings.shape]?.aspect ?? 0.75;
+      const dx = Math.abs(p.lng - centre.lng) * M_PER_DEG * cosLat(centre.lat);
+      const dy = Math.abs(p.lat - centre.lat) * M_PER_DEG;
+      const halfW = Math.min(MAX_SIDE_KM * 500, Math.max(50, Math.max(dx, dy / aspect)));
+      previewArea(areaFromCentre(centre, halfW, halfW * aspect), { label: true });
+    });
+    h.on('dragend', () => setBBox(state.bbox));
+    h.corner = corner;
+    return h;
+  });
+  for (const h of [handles.move, ...handles.corners]) handles.layer.addLayer(h);
+}
+
+function updateHandles() {
+  if (!handles.move) makeHandles();
+  const show = !!state.bbox && !drawing;
+  if (!show) { handles.layer.remove(); return; }
+  if (!map.hasLayer(handles.layer)) handles.layer.addTo(map);
+  const b = state.bbox;
+  const dragging = (h) => h.dragging?._draggable?._moving;
+  if (!dragging(handles.move)) handles.move.setLatLng(areaCentre(b));
+  const at = { nw: [b.north, b.west], ne: [b.north, b.east], se: [b.south, b.east], sw: [b.south, b.west] };
+  for (const h of handles.corners) if (!dragging(h)) h.setLatLng(at[h.corner]);
+}
+
+// Dragging the map moves the area with it, like a viewfinder: the outline
+// keeps its place on screen and its real size, so you slide the map under it.
+// Zooming changes the scale as usual. Only map drags (mouse, touch, inertia)
+// do this; searching or fitting the view never moves the area.
+{
+  let follow = null; // { px: area centre in the map container, halfW, halfH: metres }
+  map.on('dragstart', () => {
+    follow = null;
+    if (!state.bbox || !state.settings.areaFollowsMap || drawing) return;
+    const b = state.bbox;
+    const { width, height } = bboxSizeMeters(b);
+    const centre = L.latLng((b.south + b.north) / 2, (b.west + b.east) / 2);
+    follow = { px: map.latLngToContainerPoint(centre), halfW: width / 2, halfH: height / 2 };
+  });
+  const moveArea = () => {
+    if (!follow) return;
+    const c = map.containerPointToLatLng(follow.px);
+    const dLat = follow.halfH / M_PER_DEG;
+    const dLon = follow.halfW / (M_PER_DEG * cosLat(c.lat));
+    // light update while moving; the full one (card, URL) happens at the end
+    previewArea({ west: c.lng - dLon, east: c.lng + dLon, south: c.lat - dLat, north: c.lat + dLat });
+  };
+  map.on('move', moveArea);
+  // moveend comes after any inertia glide
+  map.on('moveend', () => {
+    if (!follow) return;
+    moveArea();
+    follow = null;
+    setBBox(state.bbox);
+  });
 }
 
 /**
@@ -377,6 +491,7 @@ function updateAreaCard() {
 // drawing with pointer events (mouse, pen and touch)
 function setDrawing(on) {
   drawing = on;
+  updateHandles();
   $('map').classList.toggle('drawing', on);
   $('draw').textContent = on ? 'Drag on the map…' : 'Draw on map';
   if (on) { map.dragging.disable(); map.boxZoom.disable(); } else { map.dragging.enable(); map.boxZoom.enable(); }
@@ -678,7 +793,7 @@ const BINDINGS = {
   'frame-label': 'frame.label', 'frame-scaleBar': 'frame.scaleBar', 'frame-northArrow': 'frame.northArrow',
   'frame-textDepthMM': 'frame.textDepthMM',
   printer: 'printer', bedW: 'bedW', bedD: 'bedD', fitBed: 'fitBed', autoPreview: 'autoPreview',
-  filaments: 'filaments', slicer: 'slicer',
+  filaments: 'filaments', slicer: 'slicer', areaFollowsMap: 'areaFollowsMap',
 };
 // extra actions after some inputs change
 const AFTER = {

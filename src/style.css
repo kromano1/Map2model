@@ -134,6 +134,18 @@ label.switch input:focus-visible + span { outline: 2px solid var(--accent); outl
 .actions { border-top: 1px solid var(--line); padding: 10px 16px 6px; background: var(--panel); }
 .meta { padding: 0 16px 12px; background: var(--panel); }
 .overlay h4 { user-select: none; }
+/* handles on the selected area */
+.area-handle { display: grid; place-items: center; border-radius: 50%; background: #fff; border: 2px solid #2f7d5b; box-shadow: 0 1px 5px #0004; color: #2f7d5b; cursor: grab; touch-action: none; }
+.area-handle svg { width: 20px; height: 20px; fill: currentColor; }
+.area-handle.move { background: #2f7d5b; color: #fff; cursor: move; }
+.area-handle.resize { width: 26px !important; height: 26px !important; margin: -13px 0 0 -13px !important; }
+.area-handle.resize svg { width: 15px; height: 15px; }
+.area-handle.nw svg, .area-handle.se svg { transform: none; }
+.area-handle.ne svg, .area-handle.sw svg { transform: scaleX(-1); }
+.area-handle.resize.nw, .area-handle.resize.se { cursor: nwse-resize; }
+.area-handle.resize.ne, .area-handle.resize.sw { cursor: nesw-resize; }
+.area-handle:focus-visible { outline: 3px solid #4fae84; outline-offset: 2px; }
+.leaflet-dragging .area-handle { cursor: grabbing; }
 /* a label with its control on a full-width line underneath */
 label.stack { flex-direction: column; align-items: stretch; gap: 4px; }
 label.stack > select { width: 100%; }

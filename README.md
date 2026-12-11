@@ -28,6 +28,11 @@ locally.
   model and reuses the data the preview downloaded.
 - Drag a shape on the map, use the current view, or place an exact size (km)
   at the map centre.
+- **Adjust the area on the map**: drag the ✥ handle in its middle to move it
+  (arrow keys nudge it when the handle is selected), drag a corner handle to
+  resize it around its centre (keeping the shape's proportions), or drag the
+  map itself: the area stays put on screen like a viewfinder and keeps its
+  real size, so you slide the city under it (switchable).
 - **Best view** (default area size): picks the size and preset from the kind
   of place you search for. A city gets its 2 km centre with the City preset, a
   town its 3 km centre with the Town preset, a village 1.5 km, a mountain
