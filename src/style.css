@@ -127,7 +127,9 @@ label.switch input:focus-visible + span { outline: 2px solid var(--accent); outl
 .swatches { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
 
 /* footer actions */
-.actions { border-top: 1px solid var(--line); padding: 10px 16px 12px; background: var(--panel); }
+.actions { border-top: 1px solid var(--line); padding: 10px 16px 6px; background: var(--panel); }
+.meta { padding: 0 16px 12px; background: var(--panel); }
+.overlay h4 { user-select: none; }
 .actions .exports button { font-size: 12.5px; }
 #status { font-size: 12.5px; margin: 0 0 4px; color: var(--muted); min-height: 1em; }
 #status.error { color: var(--danger); }
@@ -167,10 +169,29 @@ label.switch input:focus-visible + span { outline: 2px solid var(--accent); outl
 .leaflet-tooltip.size-tip .good { color: #8fe0b5; }
 
 @media (max-width: 760px) {
-  #app { flex-direction: column-reverse; height: auto; min-height: 100%; }
-  #panel { width: 100%; border-right: 0; }
-  .tabbody { overflow: visible; }
-  main { height: 62vh; flex: none; }
-  .stats { top: auto; bottom: 12px; right: 12px; min-width: 0; }
-  .legend { display: none; }
+  /* phone: header, then the map / 3D view, then settings; the panel's parts
+     become direct children of #app so they can sit around <main> */
+  #app { flex-direction: column; height: auto; min-height: 100%; }
+  #panel { display: contents; }
+  .brand { order: 0; background: var(--panel); padding: 10px 14px 8px; }
+  main { order: 1; height: 52vh; min-height: 300px; flex: none; }
+  .ptabs { order: 2; background: var(--panel); position: sticky; top: 0; z-index: 600; }
+  .tabbody { order: 3; overflow: visible; background: var(--panel); padding: 4px 14px 14px; }
+  /* Generate and downloads stay in reach at the bottom of the screen */
+  .actions { order: 4; position: sticky; bottom: 0; z-index: 700; box-shadow: 0 -6px 16px #0000001f; padding: 8px 14px calc(8px + env(safe-area-inset-bottom)); }
+  .actions #status { margin: 0 0 6px; font-size: 12.5px; }
+  .meta { order: 5; padding-top: 10px; }
+  /* iOS zooms into inputs smaller than 16px */
+  input, select, textarea { font-size: 16px; }
+  label > select { width: 60%; }
+  /* overlays: tap the title to open; closed by default so the model shows */
+  .overlay { max-width: calc(100% - 16px); padding: 7px 10px; font-size: 12px; }
+  .overlay h4 { margin: 0; cursor: pointer; }
+  .overlay h4::after { content: ' ▾'; color: var(--muted); }
+  .overlay.open h4::after { content: ' ▴'; }
+  .stats { top: 8px; right: 8px; bottom: auto; min-width: 0; }
+  .stats:not(.open) dl, .legend:not(.open) label { display: none; }
+  .stats.open dl, .legend.open label { margin-top: 6px; }
+  .legend { display: block; left: 8px; bottom: 8px; max-height: calc(100% - 60px); overflow-y: auto; }
+  .tabs .viewtools button { padding: 5px 9px; }
 }

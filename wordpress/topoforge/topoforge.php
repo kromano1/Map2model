@@ -3,7 +3,7 @@
  * Plugin Name:       TopoForge 3D Map Models
  * Plugin URI:        https://github.com/kromano1/map2model
  * Description:       Turn any place on Earth into a 3D-printable model (terrain, buildings, roads, water, parks, trees) and export 3MF/STL, right in the browser. Add it to any page with the [topoforge] shortcode.
- * Version:           1.1.0
+ * Version:           1.2.0
  * Requires at least: 5.0
  * Requires PHP:      7.2
  * License:           MIT
@@ -14,7 +14,7 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
-define('TOPOFORGE_VERSION', '1.1.0');
+define('TOPOFORGE_VERSION', '1.2.0');
 
 /**
  * [topoforge] shortcode.
@@ -24,6 +24,7 @@ define('TOPOFORGE_VERSION', '1.1.0');
  *   area       start area as "west,south,east,north" in degrees
  *   shape      rectangle | square | circle | hexagon
  *   fullscreen "yes" to show an "Open full screen" link under the app (default yes)
+ *   schema     "yes" to describe the tool to search engines (schema.org JSON-LD, default yes)
  *
  * The app runs in an iframe so the theme's styles and the app's styles never
  * affect each other. Every map, elevation and building service is called from
@@ -36,6 +37,7 @@ function topoforge_shortcode($atts) {
 			'area'       => '',
 			'shape'      => '',
 			'fullscreen' => 'yes',
+			'schema'     => 'yes',
 		),
 		$atts,
 		'topoforge'
@@ -78,9 +80,32 @@ function topoforge_shortcode($atts) {
 		);
 	}
 	$html .= '</div>';
+	if (strtolower($atts['schema']) !== 'no') {
+		$html .= topoforge_schema();
+	}
 	return $html;
 }
 add_shortcode('topoforge', 'topoforge_shortcode');
+
+/**
+ * schema.org description of the embedded tool, so search engines understand
+ * the page (the app itself is in an iframe they don't credit to the page).
+ */
+function topoforge_schema() {
+	$data = array(
+		'@context'            => 'https://schema.org',
+		'@type'               => 'WebApplication',
+		'name'                => 'TopoForge',
+		'url'                 => get_permalink() ? get_permalink() : home_url('/'),
+		'description'         => __('Free browser tool that turns any place on Earth into a detailed, multicolour 3D-printable map model with real terrain, buildings, roads, water, parks and trees.', 'topoforge'),
+		'applicationCategory' => 'DesignApplication',
+		'operatingSystem'     => 'Any (web browser)',
+		'isAccessibleForFree' => true,
+		'offers'              => array('@type' => 'Offer', 'price' => '0', 'priceCurrency' => 'USD'),
+	);
+	// "/" is escaped by default and JSON_HEX_TAG escapes < and >, so the JSON can't close the script tag
+	return '<script type="application/ld+json">' . wp_json_encode($data, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) . '</script>';
+}
 
 /** "west,south,east,north" with four valid, ordered coordinates, or ''. */
 function topoforge_clean_area($value) {

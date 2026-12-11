@@ -25,7 +25,7 @@ let releasePromise = null;
 async function latestRelease(signal) {
   releasePromise ??= fetch(CATALOG, { signal })
     .then((r) => (r.ok ? r.json() : null))
-    .then((c) => c?.latest ?? FALLBACK_RELEASE)
+    .then((c) => (typeof c?.latest === 'string' && /^\d{4}-\d{2}-\d{2}\.\d+$/.test(c.latest) ? c.latest : FALLBACK_RELEASE))
     .catch(() => FALLBACK_RELEASE);
   return releasePromise;
 }

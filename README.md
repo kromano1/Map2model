@@ -34,6 +34,9 @@ locally.
   custom bed. The model width is fitted to the bed, frame included; the bed
   is drawn in the 3D preview; the area card warns when a typed width doesn't
   fit or the model is taller than the printer can print.
+- **Works on phones**: header and map on top, settings below with sticky
+  tabs, Generate and downloads pinned to the bottom of the screen, tap-to-open
+  model info and parts list in the 3D view.
 - **Size label on the map**: while you draw and afterwards, the area shows its
   real size, print size, scale and whether it fits your printer (outline turns
   red when it doesn't).
@@ -157,7 +160,7 @@ database or API key is needed.
 
 **Hostinger (or any Apache/LiteSpeed shared hosting):**
 
-1. `npm run build`
+1. `SITE_URL=https://www.your-domain.com npm run build` (see below)
 2. In hPanel open **Files → File Manager → public_html**, delete the default
    `default.php`, and upload the *contents* of `dist/` (or upload a zip of them
    and use **Extract**). Hidden files must be included: `dist/.htaccess` forces
@@ -167,6 +170,22 @@ database or API key is needed.
    without rebuilding.
 
 For a new version, delete the old `assets/` folder and upload the new build.
+
+**Search engines and link previews.** Build with your public address in
+`SITE_URL`: it fills in the canonical URL, the Open Graph / X preview image
+(`og-image.png`, 1200 × 630) and writes `robots.txt` and `sitemap.xml`. The
+page also carries a schema.org `WebApplication` description, a web app
+manifest and icons. Without `SITE_URL` the build still works anywhere; the
+tags that need an absolute address are left out. After going live, submit
+`https://your-domain/sitemap.xml` in Google Search Console.
+
+**Security.** `.htaccess` sends a strict Content-Security-Policy (only the
+site's own scripts run; map data comes over HTTPS), `X-Frame-Options`,
+`Permissions-Policy`, `Referrer-Policy`, `nosniff`, HSTS on HTTPS, and forces
+HTTPS. Opened project files are validated before use (unknown keys dropped,
+types and value lists checked, colours must be `#rrggbb`), so a crafted
+project file can't inject markup. `npm audit` reports no known
+vulnerabilities.
 
 ## WordPress plugin
 

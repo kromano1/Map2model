@@ -491,3 +491,33 @@ describe('coastline', () => {
     expect(seaPolygons([[[-1, 4], [5, 4]]], r)).toEqual([]);
   });
 });
+
+describe('opening untrusted project files', async () => {
+  const { sanitizeSettings, oneOf, cleanBBox, cleanLines } = await import('../src/settings-sanitize.js');
+  const defaults = { shape: 'rectangle', widthMM: 150, layers: { buildings: true }, colors: { water: '#3f86c6' }, bandColors: ['#a9bf84'], frame: { label: '' } };
+  const rules = { shape: oneOf({ rectangle: 1, circle: 1 }), 'frame.label': (v) => typeof v === 'string' && v.length <= 48 };
+  it('drops script in colours, wrong types, unknown keys and prototype tricks', () => {
+    const evil = JSON.parse(`{
+      "shape": "constructor", "widthMM": "\\"><img src=x onerror=alert(1)>",
+      "layers": { "buildings": "yes", "__proto__": { "polluted": true } },
+      "colors": { "water": "red\\"><script>alert(1)</script>" },
+      "bandColors": ["#123456", "url(javascript:alert(1))"],
+      "frame": { "label": "OK LABEL" }, "extra": 1 }`);
+    const s = sanitizeSettings(evil, defaults, rules);
+    expect(s).toEqual({ shape: 'rectangle', widthMM: 150, layers: { buildings: true }, colors: { water: '#3f86c6' }, bandColors: ['#123456'], frame: { label: 'OK LABEL' } });
+    expect({}.polluted).toBeUndefined();
+  });
+  it('keeps valid settings', () => {
+    const s = sanitizeSettings({ shape: 'circle', widthMM: 200, colors: { water: '#AABBCC' } }, defaults, rules);
+    expect(s.shape).toBe('circle');
+    expect(s.widthMM).toBe(200);
+    expect(s.colors.water).toBe('#AABBCC');
+  });
+  it('validates areas and GPX tracks', () => {
+    expect(cleanBBox({ west: 1, south: 2, east: 3, north: 4 })).toEqual({ west: 1, south: 2, east: 3, north: 4 });
+    expect(cleanBBox({ west: '1', south: 2, east: 3, north: 4 })).toBe(null);
+    expect(cleanBBox({ west: 3, south: 2, east: 1, north: 4 })).toBe(null);
+    expect(cleanLines([[[1, 2], [3, 4], ['x', 1]], 'bad'])).toEqual([[[1, 2], [3, 4]]]);
+    expect(cleanLines('nope')).toBe(null);
+  });
+});

@@ -43,9 +43,10 @@ const PAIR_WEIGHT = [
   [/^sand$/, /^terrain$/, 0.6],
   [/^band\d+$/, /^terrain$/, 0.7],
   [/^frame$/, /^terrain$/, 0.6],
-  [/^roads$/, /^terrain$/, 0.9],
+  [/^roads$/, /^terrain$/, 0.7],
+  [/^(green|trees)$/, /^(terrain|sand|band\d+)$/, 1.5],
   [/^(buildings|text)$/, /^(terrain|sand|band\d+)$/, 3],
-  [/^water$/, /^(terrain|green|trees)$/, 3],
+  [/^water$/, /^(terrain|green|trees|roads|rail|frame)$/, 3],
   [/^roads$/, /^(green|trees)$/, 2],
 ];
 function pairWeight(x, y) {

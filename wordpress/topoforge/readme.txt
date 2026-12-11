@@ -4,7 +4,7 @@ Tags: map, 3d printing, stl, 3mf, openstreetmap
 Requires at least: 5.0
 Tested up to: 7.2
 Requires PHP: 7.2
-Stable tag: 1.1.0
+Stable tag: 1.2.0
 License: MIT
 
 Turn any place on Earth into a 3D-printable model and export 3MF or STL, right in the browser.
@@ -39,6 +39,16 @@ no settings and no server-side requests.
 * area: start area as west,south,east,north in degrees
 * shape: rectangle, square, circle or hexagon
 * fullscreen: "no" hides the "Open full screen" link
+* schema: "no" leaves out the schema.org description for search engines
+
+== Search engines ==
+
+The page you put [topoforge] on is the one search engines should show: the
+plugin marks its own copy of the app "noindex" and adds a schema.org
+description of the tool to your page. Give the page a descriptive title and a
+few sentences of your own text around the shortcode. If your site doesn't
+appear in search at all, check Settings → Reading → "Search engine
+visibility" is unticked.
 
 Visitors can share links to a page with the shortcode: /your-page/?area=...&shape=circle
 
@@ -49,6 +59,11 @@ Foundation. Elevation © Mapterhorn and Terrain Tiles (Mapzen/Tilezen) on AWS.
 Search by Nominatim. Label font: Helvetiker (three.js examples).
 
 == Changelog ==
+
+= 1.2.0 =
+* Bambu Lab printers: full line-up, filament slots in the 3MF, bed-fit label while drawing
+* Best view for searched places; phone layout; security hardening
+* Search engines: noindex on the embedded copy, schema.org description on your page
 
 = 1.1.0 =
 * Search on Enter, area size buttons, quick 3D preview after search

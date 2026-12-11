@@ -3,6 +3,7 @@ import './style.css';
 import L from 'leaflet';
 import { searchPlace } from './data/geocode.js';
 import { bestView } from './data/bestview.js';
+import { sanitizeSettings, oneOf, cleanBBox, cleanLines } from './settings-sanitize.js';
 import { buildQuery, fetchOverpass, parseOverpass } from './data/overpass.js';
 import { fetchElevationGrid, ELEVATION_SOURCES } from './data/elevation.js';
 import { fetchOvertureBuildings, mergeOverture, overtureTileCount, MAX_OVERTURE_TILES, OVERTURE_ATTRIBUTION } from './data/overture.js';
@@ -127,11 +128,33 @@ const PRINTERS = {
 const PRINTER_ALIASES = { 'bambu-256': 'bambu-x1' };
 const BED_MARGIN_MM = 5;
 
+const range = (lo, hi) => (v) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+// checks for settings opened from project files (see settings-sanitize.js)
+const SETTING_RULES = {
+  shape: oneOf(SHAPES),
+  printer: oneOf(['', 'custom', 'bambu-256', ...Object.keys(PRINTERS)]),
+  slicer: oneOf(['bambu', 'generic']),
+  colorMode: oneOf(['single', 'bands']),
+  elevationSource: oneOf(ELEVATION_SOURCES),
+  areaKm: (v) => v === 'best' || v === 'fit' || range(0.05, 400)(v),
+  widthMM: range(30, 500),
+  baseMM: range(0.6, 20),
+  cellMM: range(0.2, 2),
+  bandCount: range(2, 6),
+  filaments: range(1, 16),
+  maxTrees: range(0, 30000),
+  bedW: range(50, 1000),
+  bedD: range(50, 1000),
+  'frame.label': (v) => typeof v === 'string' && v.length <= 48,
+  'frame.widthMM': range(3, 40),
+};
+
 /** The selected printer's bed, or null. */
 function currentBed(s = state.settings) {
   if (!s.printer) return null;
   if (s.printer === 'custom') return { name: 'Custom bed', w: s.bedW, d: s.bedD };
-  return PRINTERS[PRINTER_ALIASES[s.printer] ?? s.printer] ?? null;
+  const id = Object.hasOwn(PRINTER_ALIASES, s.printer) ? PRINTER_ALIASES[s.printer] : s.printer;
+  return Object.hasOwn(PRINTERS, id) ? PRINTERS[id] : null;
 }
 
 /** Print footprint (mm, frame included) for the current area and width. */
@@ -497,6 +520,7 @@ function goToPlace(r) {
   }
   b ??= areaAround(lat, lon, km === 'fit' ? 2 : km);
   setBBox(b, { fit: true });
+  revealView();
   // fill the frame label, but never overwrite one the user typed
   const label = state.settings.frame.label;
   if (!label || label === state.autoLabel) {
@@ -704,8 +728,8 @@ function renderSettings() {
 }
 
 function applyPreset(name) {
+  if (!Object.hasOwn(PRESETS, name)) return null;
   const p = PRESETS[name];
-  if (!p) return null;
   const { hintKm, layers, frame, ...rest } = p;
   Object.assign(state.settings, rest);
   Object.assign(state.settings.layers, layers);
@@ -915,6 +939,7 @@ async function generate({ draft = false } = {}) {
     renderStats();
     renderLegend();
     updateAreaCard(); // printer height check needs the new model
+    revealView();
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     const notes = `${osmOff ? ' Area too large for map layers: terrain only.' : ''}${overtureNote}`;
     if (draft) setStatus(`Quick preview ready in ${secs} s. Press Generate model for full detail and downloads.${notes}`);
@@ -966,6 +991,16 @@ function describeElevation(info) {
   let txt = `${fmtM(res)} ${kind} · grid ${fmtM(info.gridSpacingM)}`;
   if (info.finestM < res * 0.9 && info.finestShare > 0.02) txt += ` · ${Math.round(info.finestShare * 100)}% at ${fmtM(info.finestM)}`;
   return txt;
+}
+
+const isPhone = () => matchMedia('(max-width: 760px)').matches;
+/** On a phone the map / 3D view sits above the settings: bring it into view. */
+function revealView() {
+  if (isPhone()) document.querySelector('main').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+// tap an overlay's title to open or close it (closed by default on phones)
+for (const id of ['stats', 'legend']) {
+  $(id).addEventListener('click', (e) => { if (e.target.closest('h4')) $(id).classList.toggle('open'); });
 }
 
 function renderStats() {
@@ -1081,14 +1116,14 @@ $('load').addEventListener('change', async (e) => {
   try {
     const data = JSON.parse(await file.text());
     if (data.app !== 'topoforge') throw new Error('Not a TopoForge project file');
-    const d = defaultSettings();
-    const s = data.settings ?? {};
-    state.settings = { ...d, ...s, layers: { ...d.layers, ...s.layers }, colors: { ...d.colors, ...s.colors }, frame: { ...d.frame, ...s.frame }, bandColors: s.bandColors ?? d.bandColors };
-    state.gpx = data.gpx ?? null;
-    state.gpxName = data.gpxName ?? '';
+    // project files can come from anywhere: keep only valid settings
+    state.settings = sanitizeSettings(data.settings, defaultSettings(), SETTING_RULES);
+    state.gpx = cleanLines(data.gpx);
+    state.gpxName = typeof data.gpxName === 'string' ? data.gpxName.slice(0, 120) : '';
     showGpx();
     renderSettings();
-    if (data.bbox) setBBox(data.bbox, { fit: true });
+    const bbox = cleanBBox(data.bbox);
+    if (bbox) setBBox(bbox, { fit: true });
     setStatus(`Opened ${file.name}.`);
   } catch (err) {
     setStatus(err.message, true);
@@ -1100,7 +1135,7 @@ $('load').addEventListener('change', async (e) => {
 {
   const params = new URLSearchParams(location.search);
   const shape = params.get('shape');
-  if (SHAPES[shape]) state.settings.shape = shape;
+  if (shape && Object.hasOwn(SHAPES, shape)) state.settings.shape = shape;
   renderSettings();
   const v = params.get('area')?.split(',').map(Number);
   if (v?.length === 4 && v.every(Number.isFinite) && v[0] < v[2] && v[1] < v[3]) {

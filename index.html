@@ -3,11 +3,65 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TopoForge – 3D-print any place</title>
-    <meta name="description" content="Turn any place on OpenStreetMap into a detailed 3D-printable model: terrain, buildings with roofs, roads, water and parks. Export multicolor 3MF or STL, free, in your browser." />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 26 L11 12 L16 19 L21 9 L30 26 Z' fill='%232f7d5b'/%3E%3C/svg%3E" />
+    <title>TopoForge – Free 3D Map Model Maker for 3D Printing (3MF &amp; STL)</title>
+    <meta name="description" content="Turn any city, town or mountain into a detailed 3D-printable map model: real terrain, buildings with roofs, roads, water, parks and trees. Free, in your browser. Multicolour 3MF ready for Bambu Lab AMS, plus STL." />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="theme-color" content="#2f7d5b" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="%SITE_URL%/" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+
+    <!-- link previews (Facebook, LinkedIn, Slack, iMessage, X) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="TopoForge" />
+    <meta property="og:title" content="TopoForge – 3D-print any place on Earth" />
+    <meta property="og:description" content="Real terrain, buildings, roads, water, parks and trees as a multicolour 3D-printable model. Free, in your browser." />
+    <meta property="og:url" content="%SITE_URL%/" />
+    <meta property="og:image" content="%SITE_URL%/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A 3D-printable model of downtown Boston made with TopoForge" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="TopoForge – 3D-print any place on Earth" />
+    <meta name="twitter:description" content="Real terrain, buildings, roads, water, parks and trees as a multicolour 3D-printable model. Free, in your browser." />
+    <meta name="twitter:image" content="%SITE_URL%/og-image.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "TopoForge",
+        "url": "%SITE_URL%/",
+        "image": "%SITE_URL%/og-image.png",
+        "description": "Free browser tool that turns any place on Earth into a detailed, multicolour 3D-printable map model with real terrain, buildings, roads, water, parks and trees.",
+        "applicationCategory": "DesignApplication",
+        "operatingSystem": "Any (web browser)",
+        "browserRequirements": "Requires JavaScript and WebGL",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "featureList": [
+          "Real elevation down to 1 m LiDAR where available",
+          "Buildings with real heights and roof shapes",
+          "Roads, railways, rivers, lakes, the sea and piers",
+          "Parks, footpaths and trees",
+          "Rectangle, square, circle and hexagon models with a labelled frame",
+          "Multicolour 3MF with filament slots for Bambu Studio and OrcaSlicer",
+          "STL export"
+        ]
+      }
+    </script>
   </head>
   <body>
+    <noscript>
+      <div style="max-width:640px;margin:40px auto;padding:0 16px;font:16px/1.5 system-ui,sans-serif">
+        <h1>TopoForge – 3D-print any place on Earth</h1>
+        <p>TopoForge turns any city, town or landscape into a detailed 3D-printable map model with real terrain,
+          buildings, roads, water, parks and trees, and exports multicolour 3MF (ready for Bambu Lab AMS) and STL.
+          It runs entirely in your browser and needs JavaScript and WebGL.</p>
+      </div>
+    </noscript>
     <div id="app">
       <aside id="panel">
         <header class="brand">
@@ -121,7 +175,7 @@
                 <option value="1">1 (single colour)</option>
                 <option value="2">2</option>
                 <option value="3">3</option>
-                <option value="4">4 (one AMS / AMS lite)</option>
+                <option value="4">4 (one AMS)</option>
                 <option value="8">8 (two AMS)</option>
                 <option value="12">12</option>
                 <option value="16">16 (four AMS)</option>
@@ -129,8 +183,8 @@
             </label>
             <label>Slicer
               <select id="slicer">
-                <option value="bambu">Bambu Studio / OrcaSlicer</option>
-                <option value="generic">PrusaSlicer / Cura / other</option>
+                <option value="bambu">Bambu Studio / Orca</option>
+                <option value="generic">Prusa / Cura / other</option>
               </select>
             </label>
             <p class="hint">The 3MF arrives with every part assigned to a filament slot. With more parts than filaments, parts of similar colour share one.</p>
@@ -223,6 +277,8 @@
             <button id="export-stl" type="button" disabled title="Single merged body">STL</button>
             <button id="export-zip" type="button" disabled title="One STL per part, zipped">STL parts (zip)</button>
           </div>
+        </footer>
+        <footer class="meta">
           <div class="row small">
             <button id="save" type="button">Save project</button>
             <label class="button">Open project<input id="load" type="file" accept=".json" hidden /></label>
