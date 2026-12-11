@@ -4,7 +4,7 @@ Tags: map, 3d printing, stl, 3mf, openstreetmap
 Requires at least: 5.0
 Tested up to: 7.2
 Requires PHP: 7.2
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: MIT
 
 Turn any place on Earth into a 3D-printable model and export 3MF or STL, right in the browser.
@@ -47,3 +47,14 @@ Visitors can share links to a page with the shortcode: /your-page/?area=...&shap
 Map data © OpenStreetMap contributors (ODbL). Building heights © Overture Maps
 Foundation. Elevation © Mapterhorn and Terrain Tiles (Mapzen/Tilezen) on AWS.
 Search by Nominatim. Label font: Helvetiker (three.js examples).
+
+== Changelog ==
+
+= 1.1.0 =
+* Search on Enter, area size buttons, quick 3D preview after search
+* Printer picker: fits the model to your printer's bed and shows the bed in the preview
+* Water and park detail: sea, waves, piers, trees, park footpaths
+* Real building heights from Overture Maps; more roof shapes
+
+= 1.0.0 =
+* First release
