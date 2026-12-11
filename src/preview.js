@@ -2,30 +2,47 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+const SMOOTH = /^(terrain|band|green|sand|water)/;
 
 export class Preview {
   constructor(container) {
     this.container = container;
     this.renderer = null;
+    this.meshes = new Map();
   }
 
   init() {
     if (this.renderer) return;
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }));
     r.setPixelRatio(Math.min(2, window.devicePixelRatio));
-    this.container.appendChild(r.domElement);
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.container.prepend(r.domElement);
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 10000);
+    this.camera = new THREE.PerspectiveCamera(35, 1, 1, 20000);
     this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, r.domElement);
     this.controls.enableDamping = true;
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445544, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-    sun.position.set(-1, -1.5, 2.5);
-    this.scene.add(sun);
+    this.controls.maxPolarAngle = Math.PI * 0.49;
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f86, 1.5));
+    this.sun = new THREE.DirectionalLight(0xffffff, 2.4);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.bias = -0.0005;
+    this.scene.add(this.sun, this.sun.target);
     this.group = new THREE.Group();
     this.scene.add(this.group);
+    this.plate = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshStandardMaterial({ color: 0x9aa09a, roughness: 1, transparent: true, opacity: 0.35 }),
+    );
+    this.plate.receiveShadow = true;
+    this.plate.position.z = -0.05;
+    this.scene.add(this.plate);
     new ResizeObserver(() => this.resize()).observe(this.container);
+    matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => this.resize());
     this.resize();
     const loop = () => {
       requestAnimationFrame(loop);
@@ -43,46 +60,57 @@ export class Preview {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setClearColor(matchMedia('(prefers-color-scheme: dark)').matches ? 0x16191a : 0xeef0ec);
+    this.renderer.setClearColor(matchMedia('(prefers-color-scheme: dark)').matches ? 0x15191a : 0xeceee8);
   }
 
-  /** @param {{name:string,color:string,mesh:import('./mesh/meshbuf.js').MeshBuf}[]} parts */
+  /** @param {{id:string,label:string,color:string,mesh:{pos:Float32Array,idx:Uint32Array}}[]} parts */
   show(parts, stats) {
     this.init();
     this.container.querySelector('.empty')?.remove();
-    for (const child of [...this.group.children]) {
-      child.geometry.dispose();
-      child.material.dispose();
-      this.group.remove(child);
+    for (const m of this.meshes.values()) {
+      m.geometry.dispose();
+      m.material.dispose();
+      this.group.remove(m);
     }
+    this.meshes.clear();
     for (const p of parts) {
-      if (p.mesh.empty) continue;
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(p.mesh.pos, 3));
-      g.setIndex(p.mesh.vertexCount > 65535 ? new THREE.Uint32BufferAttribute(p.mesh.idx, 1) : new THREE.Uint16BufferAttribute(p.mesh.idx, 1));
-      g.computeVertexNormals();
-      const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.85, metalness: 0, flatShading: true });
+      let g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(p.mesh.pos, 3));
+      g.setIndex(new THREE.BufferAttribute(p.mesh.idx, 1));
+      g = toCreasedNormals(g, SMOOTH.test(p.id) ? Math.PI / 4 : Math.PI / 8);
+      const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.82, metalness: 0, polygonOffset: true, polygonOffsetFactor: p.id === 'terrain' ? 1 : 0 });
       const mesh = new THREE.Mesh(g, mat);
-      mesh.name = p.name;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       this.group.add(mesh);
+      this.meshes.set(p.id, mesh);
     }
-    const size = Math.max(stats.widthMM, stats.heightMM);
-    this.camera.position.set(0, -size * 1.15, size * 0.95);
-    this.controls.target.set(0, 0, stats.maxZ / 3);
-    this.controls.update();
-    this.renderLegend(parts);
+    this.size = Math.max(stats.widthMM, stats.heightMM);
+    this.maxZ = stats.maxZ;
+    this.plate.scale.set(this.size * 1.3, this.size * 1.3, 1);
+    const s = this.size;
+    this.sun.position.set(-s * 0.6, -s * 0.9, s * 1.4);
+    Object.assign(this.sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: s * 4 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    this.view('angle');
   }
 
-  renderLegend(parts) {
-    this.container.querySelector('.legend')?.remove();
-    const el = document.createElement('div');
-    el.className = 'legend';
-    for (const p of parts) {
-      if (p.mesh.empty) continue;
-      const row = document.createElement('div');
-      row.innerHTML = `<i style="background:${p.color}"></i>${p.label}`;
-      el.appendChild(row);
-    }
-    this.container.appendChild(el);
+  setColor(id, color) {
+    this.meshes.get(id)?.material.color.set(color);
+  }
+
+  setVisible(id, visible) {
+    const m = this.meshes.get(id);
+    if (m) m.visible = visible;
+  }
+
+  view(kind) {
+    if (!this.renderer || !this.size) return;
+    const s = this.size;
+    this.controls.target.set(0, 0, this.maxZ / 4);
+    if (kind === 'top') this.camera.position.set(0, -0.001, s * 2.6);
+    else if (kind === 'front') this.camera.position.set(0, -s * 1.7, this.maxZ + s * 0.12);
+    else this.camera.position.set(s * 0.35, -s * 1.15, s * 0.95);
+    this.controls.update();
   }
 }

@@ -6,23 +6,61 @@ Draw a rectangle on the map, generate, and download a **multicolor 3MF**
 the browser fetches all data from free public services and builds the mesh
 locally.
 
-![preview](docs/preview.png)
+![City model with roofs, river, bridge and lake](docs/preview.png)
+
+![Circular model with elevation bands and an engraved frame label](docs/preview-circle.png)
 
 ## Features
 
-- Search (Nominatim), draw a rectangle, or use the current map view.
-  Deep link: `?area=west,south,east,north`.
-- Real terrain from free elevation tiles (AWS Terrain Tiles or Mapterhorn),
-  with vertical exaggeration.
-- OpenStreetMap layers: buildings (height from `height` / `building:levels`),
-  roads, paths, railways, water (lakes, rivers) and parks/forest.
-- GPX route embossed as its own part.
-- Per-layer colours. The 3MF contains one object per part, grouped as one
-  model, so Bambu Studio / OrcaSlicer / PrusaSlicer let you assign a filament
-  per part.
-- Print-oriented settings: model width, base thickness, detail (cell size),
-  building height scale, minimum building height and minimum line width.
-- Save / load projects as JSON.
+**Area**
+- Search (Nominatim), drag a shape on the map, use the current view, or place
+  an exact size (km) at the map centre.
+- Shapes: rectangle, square, circle and hexagon. Everything is clipped exactly
+  to the outline.
+- Base maps: OpenStreetMap, OpenTopoMap, Humanitarian.
+- Deep link: `?area=west,south,east,north&shape=circle`.
+- Presets: City block, Town overview, Landscape, Mountain.
+
+**Terrain**
+- Real elevation from free tiles (Terrain Tiles on AWS, or Mapterhorn).
+- Automatic or manual vertical exaggeration, and optional smoothing of noisy
+  elevation data.
+- Colour modes: single colour, or 2–6 **elevation bands** (each band is its own
+  3MF part, cleaned of speckles).
+- Detail from Draft (1 mm grid) to Ultra (0.25 mm).
+
+**Map layers** (each with its own colour and settings)
+- **Buildings** with **pitched roofs** from OSM `roof:shape`: gabled and
+  hipped on rectangular footprints, pyramidal on other shapes, flat
+  otherwise. `building:part` is supported, so towers, spires and stepped
+  buildings come out right. Heights come from `height`, `building:levels`
+  and `roof:height`, with height scale, minimum height and minimum footprint
+  settings.
+- **Roads** with class-based widths, rounded ends and **flat bridge decks**.
+  Optional footpaths and tracks. Tunnels are skipped.
+- **Railways**, **water** (lakes flattened to one level slightly below the
+  shore, rivers following the terrain), **parks and forest**, and **sand and
+  beaches**.
+- Water, greenery and sand have **exact edges**: they follow the OSM polygon,
+  not the grid.
+- **GPX routes** embossed as their own part.
+
+**Frame**
+- Optional frame around any shape, with an embossed **label** (straight on
+  rectangles and hexagons, following the ring on circles), a **scale bar**
+  and a **north arrow**.
+
+**Preview and export**
+- 3D preview with shadows, camera presets, a stats panel and a parts legend.
+  Untick a part to hide it and leave it out of exports.
+- **3MF**: one object per part, grouped as one model, so Bambu Studio,
+  OrcaSlicer and PrusaSlicer let you assign a filament per part (the legend
+  shows the order).
+- **STL**: one merged body. **STL parts (zip)**: one STL per part.
+- The model is built in a Web Worker, so the page stays responsive.
+  Downloaded data is cached, so changing settings and regenerating doesn't
+  download it again.
+- Save and open projects as JSON.
 
 ## Free data sources
 
@@ -34,22 +72,28 @@ locally.
 | Elevation | [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (Mapzen/Tilezen), or [Mapterhorn](https://mapterhorn.com) | Attribution required (shown in the app and written into 3MF metadata) |
 
 To stay friendly to these shared services, the app sends one Overpass query
-per generation and only loads map layers for areas up to 10 km per side.
-Larger areas, up to 400 km per side, produce terrain only. If you deploy this
+per new area (settings changes reuse it) and only loads map layers for areas
+up to 12 km per side. Larger areas, up to 400 km per side, produce terrain
+only. If you deploy this
 for heavy traffic, run your own tile and Overpass servers.
 
 ## How the model is built
 
-- **Terrain, water, greenery**: an elevation grid of cells (default 0.6 mm).
-  Each cell belongs to one class. Each class becomes its own closed solid, so
-  the colour parts tile the base with no overlaps.
-- **Buildings**: footprints are triangulated with earcut and extruded. They
-  sit on the lowest terrain point under the footprint and are sunk slightly
-  into the ground.
-- **Roads, rails, rivers, GPX**: ribbons draped over the terrain. They are
-  split at sharp turns and plugged with small joints. Every width is clamped
-  to a printable minimum.
-- All solids are closed and consistently oriented; unit tests check this.
+- **Terrain**: an elevation grid. Cells well inside the outline become plain
+  grid quads. Only a thin band along the edge is triangulated (constrained
+  Delaunay via `cdt2d`), so the outline is exact and the mesh stays small.
+- **Water, greenery, sand**: unioned and clipped with `polygon-clipping`, then
+  draped the same way: a closed shell from just below the terrain to a set
+  height above it.
+- **Buildings**: footprints are extruded from the lowest ground point under
+  them, with a roof on top when the tags ask for one.
+- **Roads, rails, rivers, GPX**: ribbons draped over the terrain, split at
+  sharp turns, capped with small joints, and clamped to a minimum printable
+  width.
+- Features reach 0.4 mm into the terrain, so the merged STL is one connected
+  body. In the 3MF, later parts take priority where parts overlap.
+- Every part except font outlines is a closed, consistently oriented solid;
+  the unit tests check this edge by edge.
 
 ## Develop
 
@@ -63,4 +107,10 @@ npm run e2e        # browser smoke test (needs Playwright + Chromium)
 
 Code map: `src/data` (Overpass, elevation, Nominatim, GPX), `src/geo`
 (projection, clipping), `src/mesh` (solids), `src/export` (STL, 3MF),
-`src/main.js` (UI), `src/preview.js` (three.js preview).
+`src/main.js` (UI), `src/worker.js` (background build), `src/preview.js` (three.js preview).
+
+## Credits
+
+The label font is Helvetiker Bold from the three.js examples (licence in
+`node_modules/three/examples/fonts/LICENSE`). Characters the font lacks fall
+back to their base letter (Ü → U).

@@ -28,13 +28,18 @@ const WATERWAY_WIDTH_M = { river: 20, canal: 12, stream: 3, ditch: 1.5, drain: 1
 
 /**
  * @param {{west:number,south:number,east:number,north:number}} bbox
- * @param {{buildings?:boolean,roads?:boolean,paths?:boolean,rail?:boolean,water?:boolean,green?:boolean}} layers
+ * @param {{buildings?:boolean,roads?:boolean,paths?:boolean,rail?:boolean,water?:boolean,green?:boolean,sand?:boolean}} layers
  */
 export function buildQuery(bbox, layers) {
   const b = `(${bbox.south},${bbox.west},${bbox.north},${bbox.east})`;
   const q = [];
   if (layers.buildings) {
-    q.push(`way["building"]${b};`, `relation["building"]["type"="multipolygon"]${b};`);
+    q.push(
+      `way["building"]${b};`,
+      `relation["building"]["type"="multipolygon"]${b};`,
+      `way["building:part"]${b};`,
+      `relation["building:part"]["type"="multipolygon"]${b};`,
+    );
   }
   if (layers.roads || layers.paths) q.push(`way["highway"]${b};`);
   if (layers.rail) q.push(`way["railway"~"^(${RAIL})$"]${b};`);
@@ -57,6 +62,9 @@ export function buildQuery(bbox, layers) {
       `relation["type"="multipolygon"]["leisure"~"^(${GREEN_LEISURE})$"]${b};`,
       `relation["type"="multipolygon"]["natural"~"^(${GREEN_NATURAL})$"]${b};`,
     );
+  }
+  if (layers.sand) {
+    q.push(`way["natural"~"^(beach|sand)$"]${b};`, `relation["type"="multipolygon"]["natural"~"^(beach|sand)$"]${b};`);
   }
   if (!q.length) return null;
   return `[out:json][timeout:90];\n(\n  ${q.join('\n  ')}\n);\nout geom;`;
@@ -136,6 +144,21 @@ function buildingMinHeight(tags) {
   return lv != null && lv > 0 ? lv * 3 : 0;
 }
 
+const PITCHED = new Set(['gabled', 'hipped', 'half-hipped', 'pyramidal', 'dome', 'onion', 'cone', 'round', 'gambrel', 'mansard', 'saltbox']);
+
+/** Roof shape and height (metres, or null when unknown). */
+function roofInfo(t) {
+  const raw = (t['roof:shape'] ?? '').toLowerCase().trim();
+  let shape = 'flat';
+  if (raw === 'gabled' || raw === 'saltbox' || raw === 'gambrel') shape = 'gabled';
+  else if (raw === 'hipped' || raw === 'half-hipped' || raw === 'mansard') shape = 'hipped';
+  else if (PITCHED.has(raw)) shape = 'pyramidal';
+  const h = num(t['roof:height']);
+  const lv = num(t['roof:levels']);
+  const heightM = h != null && h > 0 ? h : lv != null && lv > 0 ? lv * 3 : null;
+  return { shape, heightM };
+}
+
 const isUnderground = (t) =>
   t.tunnel === 'yes' || t.tunnel === 'building_passage' || t.covered === 'yes' || (num(t.layer) ?? 0) < 0;
 
@@ -143,15 +166,20 @@ const isUnderground = (t) =>
  * Turn Overpass JSON into plain feature lists (coordinates in [lon, lat]).
  */
 export function parseOverpass(json, { defaultBuildingHeightM = 10 } = {}) {
-  const out = { buildings: [], roads: [], rail: [], water: [], waterways: [], green: [] };
+  const out = { buildings: [], buildingParts: [], roads: [], rail: [], water: [], waterways: [], green: [], sand: [] };
   for (const el of json?.elements ?? []) {
     const t = el.tags ?? {};
     const polys = () => (el.type === 'relation' ? relationPolygons(el) : [wayPolygon(el)].filter(Boolean));
 
-    if (t.building && t.building !== 'no' && !t['building:part']) {
+    const isPart = t['building:part'] && t['building:part'] !== 'no';
+    if ((t.building && t.building !== 'no') || isPart) {
       const heightM = buildingHeight(t, defaultBuildingHeightM);
       const minHeightM = buildingMinHeight(t);
-      for (const p of polys()) out.buildings.push({ ...p, heightM, minHeightM });
+      const roof = roofInfo(t);
+      const target = isPart && !t.building ? out.buildingParts : out.buildings;
+      const heightIncludesRoof = (num(t.height) ?? 0) > 0;
+      const heightGuessed = !heightIncludesRoof && !((num(t['building:levels']) ?? 0) > 0);
+      for (const p of polys()) target.push({ ...p, heightM, minHeightM, roof, heightIncludesRoof, heightGuessed, id: el.id });
       continue;
     }
     if (el.type === 'way' && t.highway && ROAD_WIDTH_M[t.highway] != null) {
@@ -161,13 +189,17 @@ export function parseOverpass(json, { defaultBuildingHeightM = 10 } = {}) {
         line: geomToPts(el.geometry),
         kind: t.highway,
         widthM: w != null && w > 0 && w < 60 ? w : ROAD_WIDTH_M[t.highway],
-        bridge: t.bridge === 'yes',
+        bridge: !!t.bridge && t.bridge !== 'no',
       });
       continue;
     }
     if (el.type === 'way' && t.railway) {
       if (isUnderground(t)) continue;
-      out.rail.push({ line: geomToPts(el.geometry), widthM: 4 });
+      out.rail.push({ line: geomToPts(el.geometry), widthM: 4, bridge: t.bridge === 'yes' || t.bridge === 'viaduct' });
+      continue;
+    }
+    if (/^(beach|sand)$/.test(t.natural ?? '')) {
+      out.sand.push(...polys());
       continue;
     }
     if (t.natural === 'water' || t.landuse === 'reservoir' || t.landuse === 'basin' || t.waterway === 'riverbank') {

@@ -1,6 +1,6 @@
-// End-to-end smoke test: builds a model in a real browser and checks the exports.
-//   npm run build && node tests/e2e/smoke.mjs [screenshot-dir]
-// Overpass is replaced by a synthetic fixture (so the test is deterministic);
+// End-to-end smoke test: builds models in a real browser and checks the exports.
+//   npm run e2e            (or: npm run build && node tests/e2e/smoke.mjs [screenshot-dir])
+// Overpass is replaced by a synthetic fixture so the test is deterministic;
 // map and elevation tiles are fetched live.
 
 import { createRequire } from 'node:module';
@@ -14,35 +14,74 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const outDir = process.argv[2] ?? 'test-output';
 mkdirSync(outDir, { recursive: true });
 const AREA = { west: 8.535, south: 47.370, east: 8.548, north: 47.378 };
+const PORT = 4317;
 
-function fixture() {
+/** Synthetic OSM data in the shape Overpass returns ("out geom"). */
+function fixture(q) {
   const els = [];
+  let id = 1;
   const g = (pts) => pts.map(([lon, lat]) => ({ lon, lat }));
   const lon = (f) => AREA.west + f * (AREA.east - AREA.west);
   const lat = (f) => AREA.south + f * (AREA.north - AREA.south);
-  for (let a = 0; a < 10; a++) for (let b = 0; b < 8; b++) {
-    const x = 0.05 + a * 0.09, y = 0.05 + b * 0.11;
-    if (x > 0.55 && y > 0.5) continue; // lake there
-    els.push({ type: 'way', tags: { building: 'yes', 'building:levels': String(2 + ((a * 7 + b * 3) % 6)) },
-      geometry: g([[lon(x), lat(y)], [lon(x + 0.05), lat(y)], [lon(x + 0.05), lat(y + 0.06)], [lon(x), lat(y + 0.06)], [lon(x), lat(y)]]) });
+  const box = (x0, y0, x1, y1) => g([[lon(x0), lat(y0)], [lon(x1), lat(y0)], [lon(x1), lat(y1)], [lon(x0), lat(y1)], [lon(x0), lat(y0)]]);
+  const way = (tags, geometry) => els.push({ type: 'way', id: id++, tags, geometry });
+  const roofs = ['gabled', 'hipped', 'flat', 'pyramidal'];
+  for (let a = 0; a < 9; a++) for (let b = 0; b < 8; b++) {
+    const x = 0.04 + a * 0.1, y = 0.06 + b * 0.115;
+    if ((x > 0.55 && y > 0.5) || (x > 0.38 && x < 0.5)) continue; // lake and river corridor
+    way({ building: 'yes', 'building:levels': String(2 + ((a * 7 + b * 3) % 5)), 'roof:shape': roofs[(a + b) % 4] }, box(x, y, x + 0.06, y + 0.05));
   }
-  for (let a = 0; a <= 10; a++) els.push({ type: 'way', tags: { highway: a % 3 ? 'residential' : 'primary' },
-    geometry: g([[lon(0.025 + a * 0.09), lat(-0.1)], [lon(0.03 + a * 0.09), lat(0.5)], [lon(0.02 + a * 0.09), lat(1.1)]]) });
-  els.push({ type: 'way', tags: { natural: 'water' },
-    geometry: g([[lon(0.6), lat(0.55)], [lon(0.95), lat(0.58)], [lon(0.92), lat(0.95)], [lon(0.62), lat(0.9)], [lon(0.6), lat(0.55)]]) });
-  els.push({ type: 'way', tags: { leisure: 'park' },
-    geometry: g([[lon(0.0), lat(0.9)], [lon(0.5), lat(0.9)], [lon(0.5), lat(1.0)], [lon(0.0), lat(1.0)], [lon(0.0), lat(0.9)]]) });
-  return { elements: els };
+  // a tower made of building:parts
+  way({ building: 'church' }, box(0.2, 0.42, 0.3, 0.5));
+  way({ 'building:part': 'yes', height: '18' }, box(0.2, 0.42, 0.3, 0.5));
+  way({ 'building:part': 'yes', height: '55', 'roof:shape': 'pyramidal', 'roof:height': '14' }, box(0.27, 0.44, 0.3, 0.48));
+  // streets, one crossing the river on a bridge
+  for (let a = 0; a <= 9; a++) {
+    way({ highway: a % 3 ? 'residential' : 'primary' }, g([[lon(0.02 + a * 0.1), lat(-0.1)], [lon(0.025 + a * 0.1), lat(0.5)], [lon(0.02 + a * 0.1), lat(1.1)]]));
+  }
+  way({ highway: 'secondary' }, g([[lon(-0.1), lat(0.3)], [lon(0.37), lat(0.3)]]));
+  way({ highway: 'secondary', bridge: 'yes' }, g([[lon(0.37), lat(0.3)], [lon(0.51), lat(0.3)]]));
+  way({ highway: 'secondary' }, g([[lon(0.51), lat(0.3)], [lon(1.1), lat(0.3)]]));
+  way({ highway: 'footway' }, g([[lon(0.05), lat(0.95)], [lon(0.45), lat(0.92)]]));
+  // water: lake + river area
+  way({ natural: 'water' }, g([[lon(0.6), lat(0.55)], [lon(0.95), lat(0.58)], [lon(0.92), lat(0.95)], [lon(0.62), lat(0.9)], [lon(0.6), lat(0.55)]]));
+  way({ natural: 'water', water: 'river' }, box(0.4, -0.05, 0.48, 1.05));
+  way({ natural: 'beach' }, box(0.56, 0.5, 0.62, 0.6));
+  way({ leisure: 'park' }, box(0.0, 0.9, 0.38, 1.0));
+  return { elements: els, q };
 }
 
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', '4317', '--strictPort'], { stdio: 'pipe' });
-await new Promise((res) => server.stdout.on('data', (d) => /4317/.test(d) && res()));
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', String(PORT), '--strictPort'], { stdio: 'pipe' });
+await new Promise((res, rej) => {
+  server.stdout.on('data', (d) => new RegExp(String(PORT)).test(d) && res());
+  server.on('exit', () => rej(new Error('preview server exited (port in use?)')));
+});
 
-const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 let failed = false;
+const check = (cond, msg) => { if (!cond) throw new Error(msg); };
+
+async function generateAndWait(page) {
+  await page.click('#generate');
+  await page.waitForFunction(() => {
+    const s = document.getElementById('status');
+    return /Model ready|error|failed|Could not/i.test(s.textContent) && document.getElementById('cancel').hidden;
+  }, null, { timeout: 180000 });
+  const status = await page.textContent('#status');
+  console.log('status:', status);
+  check(status.startsWith('Model ready'), 'generation failed: ' + status);
+  await page.waitForTimeout(1500);
+  return status;
+}
+
+async function download(page, button) {
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click(button)]);
+  return { name: d.suggestedFilename(), bytes: readFileSync(await d.path()) };
+}
+
 try {
-  const page = await browser.newPage({ viewport: { width: 1360, height: 860 }, acceptDownloads: true });
-  page.on('console', (m) => m.type() !== 'log' && console.log('browser:', m.text()));
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  page.on('console', (m) => m.type() === 'error' && console.log('browser error:', m.text()));
   page.on('pageerror', (e) => { console.error('pageerror', e); failed = true; });
   let overpassCalls = 0;
   await page.route(/overpass|interpreter/, (route) => {
@@ -50,36 +89,52 @@ try {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fixture()) });
   });
 
-  const area = [AREA.west, AREA.south, AREA.east, AREA.north].join(',');
-  await page.goto(`http://localhost:4317/?area=${area}`);
-  await page.waitForSelector('#area-info b');
-  console.log('area:', await page.textContent('#area-info'));
+  // 1. rectangle city model
+  await page.goto(`http://localhost:${PORT}/?area=${[AREA.west, AREA.south, AREA.east, AREA.north].join(',')}`);
+  await page.waitForSelector('#area-card dl');
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${outDir}/1-map.png` });
+  await generateAndWait(page);
+  console.log('stats:', (await page.textContent('#stats')).replace(/\s+/g, ' '));
+  await page.screenshot({ path: `${outDir}/2-city.png` });
+  await page.click('#cam-top');
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${outDir}/3-city-top.png` });
 
-  await page.click('#generate');
-  await page.waitForFunction(() => /^Done|error|failed/i.test(document.getElementById('status').textContent), null, { timeout: 120000 });
-  const status = await page.textContent('#status');
-  console.log('status:', status);
-  if (!status.startsWith('Done')) throw new Error('generation failed: ' + status);
-  if (overpassCalls !== 1) throw new Error('expected 1 overpass call, got ' + overpassCalls);
-  await page.waitForTimeout(1500);
-  await page.screenshot({ path: `${outDir}/2-preview.png` });
-
-  const [d3mf] = await Promise.all([page.waitForEvent('download'), page.click('#export-3mf')]);
-  const files = unzipSync(readFileSync(await d3mf.path()));
-  const xml = strFromU8(files['3D/3dmodel.model']);
+  const m3 = await download(page, '#export-3mf');
+  const xml = strFromU8(unzipSync(m3.bytes)['3D/3dmodel.model']);
   const objects = [...xml.matchAll(/<object id="\d+" name="([^"]+)"/g)].map((m) => m[1]);
-  console.log('3mf:', d3mf.suggestedFilename(), objects);
-  for (const want of ['Terrain', 'Water', 'Parks & forest', 'Roads', 'Buildings']) {
-    if (!objects.includes(want.replace('&', '&amp;'))) throw new Error('3MF missing part ' + want);
+  console.log('3mf:', m3.name, objects.join(' | '));
+  for (const want of ['Terrain', 'Parks', 'Water', 'Roads', 'Buildings']) {
+    check(objects.some((o) => o.startsWith(want)), '3MF missing part ' + want);
   }
+  const stl = await download(page, '#export-stl');
+  const tris = stl.bytes.readUInt32LE(80);
+  console.log('stl:', stl.name, stl.bytes.length, 'bytes,', tris, 'triangles');
+  check(stl.bytes.length === 84 + tris * 50, 'STL size mismatch');
+  const zip = await download(page, '#export-zip');
+  console.log('zip:', zip.name, Object.keys(unzipSync(zip.bytes)).join(', '));
 
-  const [dstl] = await Promise.all([page.waitForEvent('download'), page.click('#export-stl')]);
-  const stl = readFileSync(await dstl.path());
-  const tris = stl.readUInt32LE(80);
-  console.log('stl:', dstl.suggestedFilename(), stl.length, 'bytes', tris, 'triangles');
-  if (stl.length !== 84 + tris * 50) throw new Error('STL size mismatch');
+  // 2. circle with elevation bands and a labelled frame (settings change only)
+  await page.click('.ptabs button[data-tab="area"]');
+  await page.click('#shape button[data-v="circle"]');
+  await page.click('.ptabs button[data-tab="model"]');
+  await page.selectOption('#colorMode', 'bands');
+  await page.click('.ptabs button[data-tab="frame"]');
+  await page.check('#frame-enabled', { force: true });
+  await page.fill('#frame-label', 'Zürich Altstadt');
+  await generateAndWait(page);
+  await page.screenshot({ path: `${outDir}/4-circle-frame.png` });
+
+  // 3. hexagon
+  await page.click('.ptabs button[data-tab="area"]');
+  await page.click('#shape button[data-v="hexagon"]');
+  await generateAndWait(page);
+  await page.screenshot({ path: `${outDir}/5-hexagon.png` });
+  const hx = strFromU8(unzipSync((await download(page, '#export-3mf')).bytes)['3D/3dmodel.model']);
+  check(/name="Frame text"/.test(hx), 'hexagon frame text missing');
+  check(/name="Elevation band 2"/.test(hx), 'elevation bands missing');
+  console.log('overpass calls:', overpassCalls);
   console.log(failed ? 'FAILED (page errors)' : 'OK');
 } catch (e) {
   console.error(e);

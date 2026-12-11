@@ -89,12 +89,13 @@ export function splitAtSharpTurns(line, maxTurnDeg = 60) {
 }
 
 /**
- * Append a closed ribbon following a densified polyline, draped on the surface.
+ * Append a closed ribbon following a densified polyline.
  * @param {MeshBuf} m
  * @param {number[][]} pts   polyline in mm (no duplicate points)
- * @param {(x:number,y:number)=>number} groundAt
+ * @param {(i:number,x:number,y:number)=>number} topAt     top z at centreline point i / position x,y
+ * @param {(i:number,x:number,y:number)=>number} bottomAt  bottom z
  */
-export function addRibbon(m, pts, width, groundAt, heightAbove, sinkBelow) {
+export function addRibbon(m, pts, width, topAt, bottomAt) {
   const n = pts.length;
   if (n < 2) return;
   const half = width / 2;
@@ -120,11 +121,11 @@ export function addRibbon(m, pts, width, groundAt, heightAbove, sinkBelow) {
     const [px, py] = pts[i];
     const lx = px + nx * half * scale, ly = py + ny * half * scale;
     const rx = px - nx * half * scale, ry = py - ny * half * scale;
-    const gl = groundAt(lx, ly), gr = groundAt(rx, ry);
-    L.push(m.v(lx, ly, gl + heightAbove));
-    R.push(m.v(rx, ry, gr + heightAbove));
-    BL.push(m.v(lx, ly, Math.max(0.05, gl - sinkBelow)));
-    BR.push(m.v(rx, ry, Math.max(0.05, gr - sinkBelow)));
+    const tl = topAt(i, lx, ly), tr = topAt(i, rx, ry);
+    L.push(m.v(lx, ly, tl));
+    R.push(m.v(rx, ry, tr));
+    BL.push(m.v(lx, ly, Math.min(tl - 0.05, bottomAt(i, lx, ly))));
+    BR.push(m.v(rx, ry, Math.min(tr - 0.05, bottomAt(i, rx, ry))));
   }
   const wall = (tp, bp, tq, bq) => { m.t(tp, bp, bq); m.t(tp, bq, tq); };
   for (let i = 0; i + 1 < n; i++) {
@@ -139,17 +140,15 @@ export function addRibbon(m, pts, width, groundAt, heightAbove, sinkBelow) {
   wall(R[n - 1], BR[n - 1], L[n - 1], BL[n - 1]); // end cap
 }
 
-/** Small octagonal plug used to fill the gap where a ribbon was split. */
-export function addJoint(m, center, width, groundAt, heightAbove, sinkBelow) {
+/** Octagonal plug at a ribbon end or split, so junctions look rounded and closed. */
+export function addJoint(m, center, width, zTop, zBottom) {
   const ring = [];
   const r = width / 2 / Math.cos(Math.PI / 8);
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
     ring.push([center[0] + Math.cos(a) * r, center[1] + Math.sin(a) * r]);
   }
-  let lo = Infinity, hi = -Infinity;
-  for (const p of ring) { const g = groundAt(p[0], p[1]); lo = Math.min(lo, g); hi = Math.max(hi, g); }
-  addPrism(m, ring, [], Math.max(0.05, lo - sinkBelow), hi + heightAbove);
+  addPrism(m, ring, [], zBottom, zTop);
 }
 
 export { MeshBuf };

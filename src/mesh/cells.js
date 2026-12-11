@@ -41,11 +41,14 @@ export function rasterizeRings(rings, surface, cb) {
 
 /**
  * @param {import('./meshbuf.js').Surface} surface
- * @param {Uint8Array} classes  cols*rows class id per cell
+ * @param {Uint8Array} classes  cols*rows class id per cell (255 = no part)
  * @param {number[]} offsets    top offset in mm per class id
+ * @param {(z:number)=>number} [bottomOf]  bottom z from the node's surface z (default: 0)
  * @returns {MeshBuf[]} one mesh per class id (empty if unused)
  */
-export function buildCellParts(surface, classes, offsets) {
+export const NO_CLASS = 255;
+
+export function buildCellParts(surface, classes, offsets, bottomOf = () => 0) {
   const { cols, rows } = surface;
   const nodes = (cols + 1) * (rows + 1);
   const meshes = offsets.map(() => new MeshBuf());
@@ -61,7 +64,7 @@ export function buildCellParts(surface, classes, offsets) {
   const bot = (k, i, j) => {
     const arr = botIdx[k] ?? (botIdx[k] = new Int32Array(nodes).fill(-1));
     const n = j * (cols + 1) + i;
-    if (arr[n] < 0) arr[n] = meshes[k].v(surface.nodeX(i), surface.nodeY(j), 0);
+    if (arr[n] < 0) arr[n] = meshes[k].v(surface.nodeX(i), surface.nodeY(j), bottomOf(surface.z[n]));
     return arr[n];
   };
   const cls = (i, j) => (i < 0 || j < 0 || i >= cols || j >= rows ? -1 : classes[j * cols + i]);
@@ -69,6 +72,7 @@ export function buildCellParts(surface, classes, offsets) {
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
       const k = classes[j * cols + i];
+      if (k === NO_CLASS) continue;
       const m = meshes[k];
       // corners counter-clockwise seen from above
       const c = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];

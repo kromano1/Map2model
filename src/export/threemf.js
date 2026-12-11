@@ -7,11 +7,11 @@ import { zipSync, strToU8 } from 'fflate';
 const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 
 /**
- * @param {{name:string,color:string,mesh:import('../mesh/meshbuf.js').MeshBuf}[]} parts
+ * @param {{name:string,color:string,mesh:{pos:ArrayLike<number>, idx:ArrayLike<number>}}[]} parts
  * @param {{title?:string, attribution?:string}} meta
  */
 export function write3MF(parts, meta = {}) {
-  const used = parts.filter((p) => !p.mesh.empty);
+  const used = parts.filter((p) => p.mesh.idx.length > 0);
   const out = [];
   out.push('<?xml version="1.0" encoding="UTF-8"?>');
   out.push('<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">');

@@ -1,8 +1,10 @@
 // Binary STL writer (all parts merged into one file).
 
-/** @param {import('../mesh/meshbuf.js').MeshBuf[]} meshes */
+import { zipSync } from 'fflate';
+
+/** @param {{pos:ArrayLike<number>, idx:ArrayLike<number>}[]} meshes */
 export function writeSTL(meshes, name = 'model') {
-  const tris = meshes.reduce((n, m) => n + m.triCount, 0);
+  const tris = meshes.reduce((n, m) => n + m.idx.length / 3, 0);
   const buf = new ArrayBuffer(84 + tris * 50);
   const view = new DataView(buf);
   const header = `${name} - binary STL`.slice(0, 80);
@@ -25,4 +27,14 @@ export function writeSTL(meshes, name = 'model') {
     }
   }
   return new Uint8Array(buf);
+}
+
+/** One STL per part, zipped (for slicers without 3MF part support). */
+export function writeSTLZip(parts, baseName) {
+  const files = {};
+  parts.forEach((p, k) => {
+    const safe = p.label.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '').toLowerCase();
+    files[`${baseName}_${String(k + 1).padStart(2, '0')}_${safe}.stl`] = writeSTL([p.mesh], p.label);
+  });
+  return zipSync(files, { level: 6 });
 }

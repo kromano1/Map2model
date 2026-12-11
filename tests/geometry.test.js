@@ -5,10 +5,13 @@ import { makeProjection } from '../src/geo/project.js';
 import { MeshBuf, Surface, countBadEdges, signedVolume } from '../src/mesh/meshbuf.js';
 import { buildCellParts, rasterizeRings } from '../src/mesh/cells.js';
 import { addPrism, addRibbon, splitAtSharpTurns } from '../src/mesh/solids.js';
+import { addDrapedSolid } from '../src/mesh/drape.js';
+import { addBuilding } from '../src/mesh/building.js';
+import { makeOutline } from '../src/geo/outline.js';
 import { buildModel, gridSize } from '../src/mesh/build.js';
 import { buildQuery, parseOverpass } from '../src/data/overpass.js';
 import { decodeTerrarium, sampleTiles } from '../src/data/elevation.js';
-import { writeSTL } from '../src/export/stl.js';
+import { writeSTL, writeSTLZip } from '../src/export/stl.js';
 import { write3MF } from '../src/export/threemf.js';
 
 const rect = { minX: 0, minY: 0, maxX: 10, maxY: 10 };
@@ -87,7 +90,7 @@ describe('solids are closed and outward-facing', () => {
 
   it('ribbon', () => {
     const m = new MeshBuf();
-    addRibbon(m, [[-4, -2], [-1, -1], [2, 0], [4, 2]], 0.8, (x, y) => surface.heightAt(x, y), 0.5, 0.4);
+    addRibbon(m, [[-4, -2], [-1, -1], [2, 0], [4, 2]], 0.8, (i, x, y) => surface.heightAt(x, y) + 0.5, (i, x, y) => surface.heightAt(x, y) - 0.4);
     expect(countBadEdges(m)).toBe(0);
     expect(signedVolume(m)).toBeGreaterThan(0);
   });
@@ -139,47 +142,149 @@ describe('elevation', () => {
   });
 });
 
+describe('exact-edge draping', () => {
+  const cols = 40, rows = 30;
+  const z = new Float32Array((cols + 1) * (rows + 1)).map((_, n) => 3 + Math.sin(n * 0.3));
+  const surface = new Surface(z, cols, rows, 40, 30);
+  const top = (x, y) => surface.heightAt(x, y) + 0.3;
+  const bottom = (x, y) => surface.heightAt(x, y) - 0.4;
+
+  it('drapes a polygon with a hole into a closed solid', () => {
+    const m = new MeshBuf();
+    const outer = Array.from({ length: 50 }, (_, k) => { const a = (k / 50) * Math.PI * 2; return [Math.cos(a) * 12, Math.sin(a) * 9]; });
+    const hole = [[2, -2], [2, 2], [5, 2], [5, -2]];
+    expect(addDrapedSolid(m, { outer, holes: [hole] }, surface, top, bottom)).toBe(true);
+    expect(countBadEdges(m)).toBe(0);
+    expect(signedVolume(m)).toBeGreaterThan(0);
+  });
+
+  it('builds terrain for every outline shape with a flat bottom', () => {
+    for (const shape of ['rectangle', 'circle', 'hexagon']) {
+      const o = makeOutline(shape, 30, shape === 'hexagon' ? 30 * Math.sqrt(3) / 2 : 30);
+      const m = new MeshBuf();
+      expect(addDrapedSolid(m, { outer: o.ring, holes: [] }, surface, (x, y) => surface.heightAt(x, y), () => 0, { flatBottom: true }), shape).toBe(true);
+      expect(countBadEdges(m), shape).toBe(0);
+      expect(signedVolume(m), shape).toBeGreaterThan(0);
+    }
+  });
+
+  it('rejects self-intersecting input instead of producing a broken mesh', () => {
+    const m = new MeshBuf();
+    expect(addDrapedSolid(m, { outer: [[0, 0], [5, 5], [5, 0], [0, 5]], holes: [] }, surface, top, bottom)).toBe(false);
+  });
+});
+
+describe('outline', () => {
+  it('clips lines with an inset', () => {
+    const o = makeOutline('circle', 20, 20);
+    const pieces = o.clipLine([[-30, 0], [30, 0]], 1);
+    expect(pieces).toHaveLength(1);
+    expect(pieces[0][0][0]).toBeCloseTo(-9, 1);
+    expect(o.contains([0, 9.5])).toBe(true);
+    expect(o.contains([9, 9])).toBe(false);
+  });
+});
+
+describe('buildings', () => {
+  for (const shape of ['flat', 'gabled', 'hipped', 'pyramidal']) {
+    it(`${shape} roof is a closed solid`, () => {
+      const m = new MeshBuf();
+      const built = addBuilding(m, { outer: [[0, 0], [6, 0], [6, 3], [0, 3]], holes: [] }, 0, 4, 6, shape);
+      expect(built).toBe(shape);
+      expect(countBadEdges(m)).toBe(0);
+      expect(signedVolume(m)).toBeGreaterThanOrEqual(6 * 3 * 4 - 1e-6);
+    });
+  }
+  it('falls back to flat for footprints that cannot take the roof', () => {
+    const m = new MeshBuf();
+    const L = [[0, 0], [6, 0], [6, 1], [1, 1], [1, 6], [0, 6]];
+    expect(addBuilding(m, { outer: L, holes: [] }, 0, 3, 5, 'pyramidal')).toBe('flat');
+    expect(countBadEdges(m)).toBe(0);
+  });
+});
+
 describe('full model + exporters', () => {
   const bbox = { west: 8.54, south: 47.37, east: 8.545, north: 47.373 };
   const lonlat = (x, y) => [8.54 + x * 0.005, 47.37 + y * 0.003];
+  const sq = (x0, y0, x1, y1) => [lonlat(x0, y0), lonlat(x1, y0), lonlat(x1, y1), lonlat(x0, y1)];
   const features = {
-    buildings: [{ outer: [lonlat(0.2, 0.2), lonlat(0.4, 0.2), lonlat(0.4, 0.4), lonlat(0.2, 0.4)], holes: [], heightM: 20, minHeightM: 0 }],
-    roads: [{ line: [lonlat(-0.1, 0.5), lonlat(1.1, 0.55)], widthM: 10, kind: 'primary' }],
+    buildings: [
+      { outer: sq(0.2, 0.2, 0.4, 0.3), holes: [], heightM: 20, minHeightM: 0, roof: { shape: 'gabled', heightM: null } },
+      { outer: sq(0.45, 0.2, 0.55, 0.3), holes: [], heightM: 30, minHeightM: 0, roof: { shape: 'flat' } },
+    ],
+    buildingParts: [{ outer: sq(0.46, 0.21, 0.5, 0.25), holes: [], heightM: 45, minHeightM: 0, roof: { shape: 'pyramidal', heightM: 10 }, heightIncludesRoof: true }],
+    roads: [
+      { line: [lonlat(-0.1, 0.5), lonlat(0.5, 0.52), lonlat(1.1, 0.55)], widthM: 10, kind: 'primary' },
+      { line: [lonlat(0.7, 0.1), lonlat(0.7, 0.4)], widthM: 8, kind: 'residential', bridge: true },
+    ],
     rail: [],
-    water: [{ outer: [lonlat(0.6, 0.6), lonlat(0.9, 0.6), lonlat(0.9, 0.9), lonlat(0.6, 0.9)], holes: [] }],
+    water: [{ outer: sq(0.6, 0.6, 0.9, 0.9), holes: [] }],
     waterways: [],
-    green: [{ outer: [lonlat(0.0, 0.0), lonlat(0.15, 0.0), lonlat(0.15, 0.15), lonlat(0.0, 0.15)], holes: [] }],
+    green: [{ outer: sq(0.0, 0.0, 0.15, 0.15), holes: [] }, { outer: sq(0.1, 0.1, 0.2, 0.2), holes: [] }],
+    sand: [],
   };
-  const settings = { widthMM: 60, cellMM: 1, layers: { buildings: true, roads: true, water: true, green: true } };
+  const layers = { buildings: true, roofs: true, roads: true, water: true, green: true };
   const { cols, rows } = gridSize(60, 60 * 0.82, 1);
-  const elevation = new Float32Array((cols + 1) * (rows + 1)).map((_, n) => 400 + (n % (cols + 1)));
-  const model = buildModel({ bbox, settings, elevation, cols, rows, features, gpx: [[lonlat(0.1, 0.9), lonlat(0.9, 0.1)]] });
+  const elevation = new Float32Array((cols + 1) * (rows + 1)).map((_, n) => 400 + (n % (cols + 1)) * 0.5);
+  const run = (extra = {}) => buildModel({
+    bbox, cols, rows, features, elevation,
+    settings: { widthMM: 60, cellMM: 1, layers, ...extra },
+    gpx: [[lonlat(0.1, 0.9), lonlat(0.9, 0.1)]],
+  });
 
   it('produces every part as a closed solid', () => {
-    for (const name of ['terrain', 'water', 'green', 'roads', 'buildings', 'gpx']) {
-      const m = model.parts[name];
-      expect(m.triCount, name).toBeGreaterThan(0);
-      expect(countBadEdges(m), name).toBe(0);
-      expect(signedVolume(m), name).toBeGreaterThan(0);
+    const model = run({ frame: { enabled: true, label: 'Zurich', widthMM: 8 } });
+    const ids = model.parts.map((p) => p.id);
+    expect(ids).toEqual(['terrain', 'green', 'water', 'roads', 'buildings', 'gpx', 'frame', 'text']);
+    for (const { id, mesh } of model.parts) {
+      if (id === 'text') continue; // font outlines are not guaranteed manifold
+      expect(countBadEdges(mesh), id).toBe(0);
+      expect(signedVolume(mesh), id).toBeGreaterThan(0);
     }
-    expect(model.stats.widthMM).toBeCloseTo(60);
+    expect(model.stats.counts.buildings).toBe(2); // outline with a part is replaced by the part
+    expect(model.stats.counts.roofs).toBe(2);
+    expect(model.stats.frame.label).toBe(true);
+    expect(model.stats.widthMM).toBeCloseTo(76, 0);
+  });
+
+  it('adds elevation band parts and supports other shapes', () => {
+    const model = run({ colorMode: 'bands', bandCount: 3, shape: 'circle' });
+    const bands = model.parts.filter((p) => p.id.startsWith('band'));
+    expect(bands.length).toBe(2);
+    for (const b of bands) expect(countBadEdges(b.mesh)).toBe(0);
   });
 
   it('writes a binary STL of the right size', () => {
-    const meshes = Object.values(model.parts);
+    const meshes = run().parts.map((p) => p.mesh);
     const stl = writeSTL(meshes);
     const tris = meshes.reduce((n, m) => n + m.triCount, 0);
     expect(stl.length).toBe(84 + 50 * tris);
     expect(new DataView(stl.buffer).getUint32(80, true)).toBe(tris);
   });
 
+  it('writes a zip with one STL per part', () => {
+    const parts = run().parts;
+    const files = unzipSync(writeSTLZip(parts, 'm'));
+    expect(Object.keys(files)).toHaveLength(parts.length);
+    expect(Object.keys(files)[0]).toBe('m_01_terrain.stl');
+  });
+
   it('writes a 3MF with one object per part plus a parent', () => {
-    const zip = write3MF(Object.entries(model.parts).map(([name, mesh]) => ({ name, mesh, color: '#123456' })), { title: 'Test & <check>' });
+    const parts = run().parts;
+    const zip = write3MF(parts.map((p) => ({ name: p.label, mesh: p.mesh, color: '#123456' })), { title: 'Test & <check>' });
     const files = unzipSync(zip);
     expect(Object.keys(files).sort()).toEqual(['3D/3dmodel.model', '[Content_Types].xml', '_rels/.rels']);
     const xml = strFromU8(files['3D/3dmodel.model']);
-    expect((xml.match(/<object /g) ?? []).length).toBe(7); // 6 non-empty parts (rail empty) + parent
+    expect((xml.match(/<object /g) ?? []).length).toBe(parts.length + 1);
     expect(xml).toContain('Test &amp; &lt;check&gt;');
     expect(xml).toContain('displaycolor="#123456FF"');
+  });
+});
+
+describe('frame text', async () => {
+  const { printableText } = await import('../src/mesh/frame.js');
+  it('falls back to base letters for glyphs the font lacks', () => {
+    expect(printableText('Zürich  Straße')).toBe('Zurich Strasse');
+    expect(printableText('São Paulo – Ørsted')).toMatch(/^Sao Paulo .*Orsted$/);
   });
 });

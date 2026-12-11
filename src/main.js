@@ -6,90 +6,232 @@ import { buildQuery, fetchOverpass, parseOverpass } from './data/overpass.js';
 import { fetchElevationGrid, ELEVATION_SOURCES } from './data/elevation.js';
 import { parseGpx, linesBBox } from './data/gpx.js';
 import { bboxSizeMeters } from './geo/project.js';
-import { buildModel, gridSize, DEFAULTS, PART_ORDER } from './mesh/build.js';
-import { writeSTL } from './export/stl.js';
+import { SHAPES } from './geo/outline.js';
+import { gridSize, DEFAULTS } from './mesh/build.js';
+import { writeSTL, writeSTLZip } from './export/stl.js';
 import { write3MF } from './export/threemf.js';
 import { Preview } from './preview.js';
 
-const MAX_OSM_SIDE_KM = 10; // keep public Overpass servers happy
+const MAX_OSM_SIDE_KM = 12; // keep the public Overpass servers happy
 const MAX_SIDE_KM = 400;
+const $ = (id) => document.getElementById(id);
 
+// ------------------------------------------------------------------ layers
+/** Map layers with their own colour and optional per-layer settings. */
 const LAYERS = [
-  { id: 'terrain', label: 'Terrain / base', color: '#d9cfb8', fixed: true },
-  { id: 'buildings', label: 'Buildings', color: '#f3f1ec', on: true },
-  { id: 'roads', label: 'Roads', color: '#4a4f55', on: true },
-  { id: 'paths', label: 'Paths & tracks', color: '#4a4f55', on: false, part: 'roads' },
-  { id: 'rail', label: 'Railways', color: '#7b5a44', on: false },
-  { id: 'water', label: 'Water', color: '#3f86c6', on: true },
-  { id: 'green', label: 'Parks & forest', color: '#6aa35a', on: true },
-  { id: 'gpx', label: 'GPX route', color: '#e0532f', fixed: true },
+  {
+    id: 'buildings', label: 'Buildings', on: true,
+    hint: 'Heights from OSM height / levels tags, otherwise the default height.',
+    options: [
+      { key: 'buildingScale', label: 'Height scale', unit: '×', min: 0.2, max: 20, step: 0.1 },
+      { key: 'minBuildingMM', label: 'Minimum height', unit: 'mm', min: 0.2, max: 10, step: 0.1 },
+      { key: 'defaultBuildingHeightM', label: 'Height if unknown', unit: 'm', min: 2, max: 100, step: 1 },
+      { key: 'minBuildingAreaM2', label: 'Skip smaller than', unit: 'm²', min: 0, max: 500, step: 5 },
+      { layer: 'roofs', label: 'Pitched roofs (from OSM roof:shape)' },
+    ],
+  },
+  {
+    id: 'roads', label: 'Roads', on: true,
+    options: [
+      { key: 'roadScale', label: 'Width scale', unit: '×', min: 0.2, max: 10, step: 0.1 },
+      { key: 'minRoadMM', label: 'Minimum width', unit: 'mm', min: 0.2, max: 5, step: 0.1 },
+      { key: 'roadHeightMM', label: 'Raised by', unit: 'mm', min: 0.1, max: 3, step: 0.1 },
+      { layer: 'paths', label: 'Include footpaths & tracks' },
+    ],
+  },
+  { id: 'rail', label: 'Railways', on: false, hint: 'Rail, tram, subway (above ground) and funiculars.' },
+  {
+    id: 'water', label: 'Water', on: true,
+    hint: 'Lakes are flattened to one level; rivers follow the terrain.',
+    options: [{ key: 'waterRecessMM', label: 'Lake below shore', unit: 'mm', min: 0, max: 3, step: 0.1 }],
+  },
+  {
+    id: 'green', label: 'Parks & forest', on: true,
+    options: [{ key: 'greenHeightMM', label: 'Raised by', unit: 'mm', min: 0.05, max: 3, step: 0.05 }],
+  },
+  {
+    id: 'sand', label: 'Sand & beaches', on: false,
+    options: [{ key: 'sandHeightMM', label: 'Raised by', unit: 'mm', min: 0.05, max: 3, step: 0.05 }],
+  },
 ];
+
+const DEFAULT_COLORS = {
+  terrain: '#d8ccb0', sand: '#e6d39d', green: '#6aa35a', water: '#3f86c6', roads: '#4a4f55', rail: '#7b5a44',
+  buildings: '#f2f0ea', gpx: '#e0532f', frame: '#2f3a35', text: '#f4f1e8',
+};
+const DEFAULT_BANDS = ['#a9bf84', '#d4c992', '#c19d6c', '#8f857a', '#c9c6c0', '#f7f7f5'];
+
+function defaultSettings() {
+  return {
+    ...structuredClone(DEFAULTS),
+    elevation: true,
+    elevationSource: 'aws',
+    layers: { roofs: true, paths: false, ...Object.fromEntries(LAYERS.map((l) => [l.id, l.on])) },
+    colors: { ...DEFAULT_COLORS },
+    bandColors: [...DEFAULT_BANDS],
+  };
+}
+
+const PRESETS = {
+  city: { cellMM: 0.35, buildingScale: 1.5, minBuildingMM: 0.8, colorMode: 'single', smoothing: 1, layers: { buildings: true, roofs: true, roads: true, paths: false, rail: false, water: true, green: true, sand: false }, hintKm: 1.5 },
+  town: { cellMM: 0.5, buildingScale: 2.5, minBuildingMM: 0.6, roadScale: 0.8, colorMode: 'single', smoothing: 1, layers: { buildings: true, roofs: false, roads: true, paths: false, rail: true, water: true, green: true, sand: false }, hintKm: 5 },
+  landscape: { cellMM: 0.5, colorMode: 'single', smoothing: 1, minRoadMM: 0.5, layers: { buildings: false, roads: true, paths: false, rail: false, water: true, green: true, sand: true }, hintKm: 10 },
+  mountain: { cellMM: 0.5, colorMode: 'bands', bandCount: 5, smoothing: 1, autoExaggeration: true, layers: { buildings: false, roads: false, paths: false, rail: false, water: true, green: false, sand: false }, frame: { enabled: true, scaleBar: true, northArrow: true }, hintKm: 20 },
+};
 
 const state = {
   bbox: null,
-  settings: {
-    ...DEFAULTS,
-    elevation: true,
-    elevationSource: 'aws',
-    layers: Object.fromEntries(LAYERS.filter((l) => !l.fixed).map((l) => [l.id, !!l.on])),
-    colors: Object.fromEntries(LAYERS.map((l) => [l.id, l.color])),
-  },
+  settings: defaultSettings(),
   gpx: null,
   gpxName: '',
-  model: null,
+  result: null,
+  busy: false,
   abort: null,
+  cache: { elevation: null, features: null },
 };
 
-const $ = (id) => document.getElementById(id);
-
-// ---------------------------------------------------------------- map
+// ------------------------------------------------------------------ map
 const map = L.map('map', { zoomControl: true, worldCopyJump: true }).setView([47.3769, 8.5417], 14);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19,
-  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-}).addTo(map);
-let rectLayer = null;
+const baseLayers = {
+  'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }),
+  'OpenTopoMap': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+    maxZoom: 17, subdomains: 'abc',
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, SRTM | style © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)',
+  }),
+  'Humanitarian': L.tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', {
+    maxZoom: 19, subdomains: 'abc',
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, tiles by <a href="https://www.hotosm.org/">HOT</a>',
+  }),
+};
+baseLayers.OpenStreetMap.addTo(map);
+L.control.layers(baseLayers, null, { position: 'topright' }).addTo(map);
+L.control.scale({ imperial: false }).addTo(map);
+let shapeLayer = null;
 let gpxLayer = null;
 
+const M_PER_DEG = 111320;
+const cosLat = (lat) => Math.cos((lat * Math.PI) / 180);
+
+/** Force the bbox to the aspect ratio the shape needs (in metres), keeping its centre. */
+function normalizeBBox(b, shape) {
+  const aspect = SHAPES[shape]?.aspect;
+  if (!aspect) return b;
+  const { width, height } = bboxSizeMeters(b);
+  const w = Math.max(width, height / aspect);
+  const h = w * aspect;
+  const lat = (b.south + b.north) / 2;
+  const lon = (b.west + b.east) / 2;
+  const dLon = w / 2 / (M_PER_DEG * cosLat(lat));
+  const dLat = h / 2 / M_PER_DEG;
+  return { west: lon - dLon, east: lon + dLon, south: lat - dLat, north: lat + dLat };
+}
+
+function shapeLatLngs(b, shape) {
+  const lat = (b.south + b.north) / 2;
+  const lon = (b.west + b.east) / 2;
+  const rx = (b.east - b.west) / 2;
+  const ry = (b.north - b.south) / 2;
+  if (shape === 'circle') {
+    return Array.from({ length: 96 }, (_, k) => {
+      const a = (k / 96) * Math.PI * 2;
+      return [lat + Math.sin(a) * ry, lon + Math.cos(a) * rx];
+    });
+  }
+  if (shape === 'hexagon') {
+    return Array.from({ length: 6 }, (_, k) => {
+      const a = (k / 6) * Math.PI * 2;
+      return [lat + Math.sin(a) * ry / (Math.sqrt(3) / 2), lon + Math.cos(a) * rx];
+    });
+  }
+  return [[b.south, b.west], [b.south, b.east], [b.north, b.east], [b.north, b.west]];
+}
+
 function setBBox(b, { fit = false } = {}) {
-  state.bbox = b;
-  rectLayer?.remove();
-  rectLayer = L.rectangle([[b.south, b.west], [b.north, b.east]], { color: '#2f7d5b', weight: 2, fillOpacity: 0.08 }).addTo(map);
-  if (fit) map.fitBounds(rectLayer.getBounds(), { padding: [30, 30] });
-  updateAreaInfo();
+  state.bbox = normalizeBBox(b, state.settings.shape);
+  drawShape();
+  if (fit) map.fitBounds(shapeLayer.getBounds(), { padding: [40, 40] });
+  updateAreaCard();
   const u = new URL(location.href);
-  u.searchParams.set('area', [b.west, b.south, b.east, b.north].map((v) => v.toFixed(5)).join(','));
+  u.searchParams.set('area', [state.bbox.west, state.bbox.south, state.bbox.east, state.bbox.north].map((v) => v.toFixed(5)).join(','));
+  u.searchParams.set('shape', state.settings.shape);
   history.replaceState(null, '', u);
 }
 
-function updateAreaInfo() {
-  const el = $('area-info');
-  if (!state.bbox) { el.textContent = 'Draw a rectangle on the map.'; $('generate').disabled = true; return; }
-  const { width, height } = bboxSizeMeters(state.bbox);
-  const wMM = state.settings.widthMM;
-  const hMM = (height / width) * wMM;
-  const scale = Math.round(width / (wMM / 1000));
-  const km = (m) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`);
-  const tooBig = width / 1000 > MAX_SIDE_KM || height / 1000 > MAX_SIDE_KM;
-  const osmOff = width / 1000 > MAX_OSM_SIDE_KM || height / 1000 > MAX_OSM_SIDE_KM;
-  el.innerHTML = `${km(width)} × ${km(height)} → <b>${wMM} × ${hMM.toFixed(0)} mm</b>, scale 1:${scale.toLocaleString()}` +
-    (tooBig ? `<br><span class="error">Area too large (max ${MAX_SIDE_KM} km per side).</span>` : '') +
-    (!tooBig && osmOff ? `<br><span class="muted">Larger than ${MAX_OSM_SIDE_KM} km: only terrain (and GPX) will be generated.</span>` : '');
-  $('generate').disabled = tooBig || !!state.abort;
+function drawShape() {
+  shapeLayer?.remove();
+  if (!state.bbox) return;
+  shapeLayer = L.polygon(shapeLatLngs(state.bbox, state.settings.shape), {
+    color: '#2f7d5b', weight: 2.5, fillOpacity: 0.07, dashArray: state.busy ? '6 6' : null,
+  }).addTo(map);
 }
 
-// rectangle drawing with pointer events (works with mouse, pen and touch)
+const fmtKm = (m) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 1 : 2)} km` : `${Math.round(m)} m`);
+
+function areaLimits() {
+  if (!state.bbox) return { tooBig: false, osmOff: false };
+  const { width, height } = bboxSizeMeters(state.bbox);
+  return {
+    width, height,
+    tooBig: width / 1000 > MAX_SIDE_KM || height / 1000 > MAX_SIDE_KM,
+    osmOff: width / 1000 > MAX_OSM_SIDE_KM || height / 1000 > MAX_OSM_SIDE_KM,
+  };
+}
+
+function updateAreaCard() {
+  const card = $('area-card');
+  if (!state.bbox) {
+    card.innerHTML = '<p class="muted">Draw an area on the map, search for a place, or open a project.</p>';
+    $('generate').disabled = true;
+    return;
+  }
+  const s = state.settings;
+  const { width, height, tooBig, osmOff } = areaLimits();
+  const wMM = s.widthMM;
+  const hMM = (height / width) * wMM;
+  const frame = s.frame.enabled ? 2 * s.frame.widthMM : 0;
+  const scale = Math.round(width / (wMM / 1000));
+  const { cols, rows } = gridSize(wMM, hMM, s.cellMM);
+  card.innerHTML = `
+    <dl>
+      <dt>Real size</dt><dd>${fmtKm(width)} × ${fmtKm(height)}</dd>
+      <dt>Print size</dt><dd><b>${(wMM + frame).toFixed(0)} × ${(hMM + frame).toFixed(0)} mm</b></dd>
+      <dt>Scale</dt><dd>1 : ${scale.toLocaleString()}</dd>
+      <dt>1 mm on the model</dt><dd>${fmtKm(width / wMM)}</dd>
+      <dt>Terrain grid</dt><dd>${cols} × ${rows}</dd>
+    </dl>
+    ${tooBig ? `<p class="error">Too large: max ${MAX_SIDE_KM} km per side.</p>` : ''}
+    ${!tooBig && osmOff ? `<p class="muted">Over ${MAX_OSM_SIDE_KM} km: map layers are skipped to spare the free OSM servers. Terrain${state.gpx ? ' and GPX' : ''} only.</p>` : ''}
+    ${!osmOff && s.layers.buildings && width > 4000 ? '<p class="muted">Large area with buildings: generation may take a while; consider raising the building height scale.</p>' : ''}`;
+  $('generate').disabled = tooBig || state.busy;
+}
+
+// drawing with pointer events (mouse, pen and touch)
 let drawing = false;
-$('draw').addEventListener('click', () => {
-  drawing = !drawing;
-  $('map').classList.toggle('drawing', drawing);
-  $('draw').textContent = drawing ? 'Drag on the map…' : 'Draw rectangle';
-  if (drawing) { map.dragging.disable(); map.boxZoom.disable(); } else { map.dragging.enable(); map.boxZoom.enable(); }
-});
+function setDrawing(on) {
+  drawing = on;
+  $('map').classList.toggle('drawing', on);
+  $('draw').textContent = on ? 'Drag on the map…' : 'Draw on map';
+  if (on) { map.dragging.disable(); map.boxZoom.disable(); } else { map.dragging.enable(); map.boxZoom.enable(); }
+}
+$('draw').addEventListener('click', () => { setDrawing(!drawing); showView('map'); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawing) setDrawing(false); });
 {
   let start = null;
   let temp = null;
   const el = map.getContainer();
+  const boundsOf = (a, b) => {
+    const shape = state.settings.shape;
+    if (shape === 'circle' || shape === 'hexagon' || shape === 'square') {
+      // drag from the centre outward
+      const dx = Math.abs(b.lng - a.lng) * cosLat(a.lat), dy = Math.abs(b.lat - a.lat);
+      const r = Math.max(dx, dy);
+      return { west: a.lng - r / cosLat(a.lat), east: a.lng + r / cosLat(a.lat), south: a.lat - r, north: a.lat + r };
+    }
+    const lb = L.latLngBounds(a, b);
+    return { west: lb.getWest(), south: lb.getSouth(), east: lb.getEast(), north: lb.getNorth() };
+  };
   el.addEventListener('pointerdown', (e) => {
     if (!drawing || e.button > 0) return;
     start = map.mouseEventToLatLng(e);
@@ -98,32 +240,36 @@ $('draw').addEventListener('click', () => {
   });
   el.addEventListener('pointermove', (e) => {
     if (!start) return;
-    const cur = map.mouseEventToLatLng(e);
+    const b = normalizeBBox(boundsOf(start, map.mouseEventToLatLng(e)), state.settings.shape);
     temp?.remove();
-    temp = L.rectangle(L.latLngBounds(start, cur), { color: '#2f7d5b', weight: 2, dashArray: '4 4', fillOpacity: 0.05 }).addTo(map);
+    temp = L.polygon(shapeLatLngs(b, state.settings.shape), { color: '#2f7d5b', weight: 2, dashArray: '4 4', fillOpacity: 0.05 }).addTo(map);
   });
   el.addEventListener('pointerup', (e) => {
     if (!start) return;
-    const end = map.mouseEventToLatLng(e);
+    const b = boundsOf(start, map.mouseEventToLatLng(e));
     temp?.remove();
     temp = null;
-    const b = L.latLngBounds(start, end);
     start = null;
-    drawing = false;
-    $('map').classList.remove('drawing');
-    $('draw').textContent = 'Draw rectangle';
-    map.dragging.enable();
-    map.boxZoom.enable();
-    if (Math.abs(b.getEast() - b.getWest()) < 1e-5 || Math.abs(b.getNorth() - b.getSouth()) < 1e-5) return;
-    setBBox({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
+    setDrawing(false);
+    if (b.east - b.west < 1e-5 || b.north - b.south < 1e-5) return;
+    setBBox(b);
   });
 }
 $('use-view').addEventListener('click', () => {
-  const b = map.getBounds().pad(-0.1);
+  const b = map.getBounds().pad(-0.12);
   setBBox({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
 });
+$('custom-place').addEventListener('click', () => {
+  const km = parseFloat($('custom-km').value);
+  if (!(km > 0)) return;
+  const c = map.getCenter();
+  const dLon = (km * 500) / (M_PER_DEG * cosLat(c.lat));
+  const aspect = SHAPES[state.settings.shape].aspect ?? 0.75;
+  const dLat = (km * 500 * aspect) / M_PER_DEG;
+  setBBox({ west: c.lng - dLon, east: c.lng + dLon, south: c.lat - dLat, north: c.lat + dLat }, { fit: true });
+});
 
-// ---------------------------------------------------------------- search
+// ------------------------------------------------------------------ search
 $('search').addEventListener('submit', async (e) => {
   e.preventDefault();
   const q = $('search-q').value.trim();
@@ -141,62 +287,189 @@ $('search').addEventListener('submit', async (e) => {
       li.textContent = r.name;
       const go = () => {
         list.hidden = true;
+        showView('map');
         if (r.bbox) map.fitBounds([[r.bbox[0], r.bbox[2]], [r.bbox[1], r.bbox[3]]], { maxZoom: 16 });
         else map.setView([r.lat, r.lon], 15);
+        if (!state.settings.frame.label) {
+          state.settings.frame.label = r.name.split(',')[0].trim().toUpperCase().slice(0, 32);
+          renderSettings();
+        }
       };
       li.addEventListener('click', go);
       li.addEventListener('keydown', (ev) => ev.key === 'Enter' && go());
       list.appendChild(li);
     }
+    list.firstElementChild?.focus();
   } catch (err) {
-    list.innerHTML = `<li class="error">${err.message}</li>`;
+    list.innerHTML = `<li class="error">${escapeHtml(err.message)}</li>`;
   }
 });
 
-// ---------------------------------------------------------------- settings UI
-const NUM_FIELDS = ['widthMM', 'baseMM', 'cellMM', 'exaggeration', 'buildingScale', 'minBuildingMM', 'roadScale', 'minRoadMM'];
+const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-function renderSettings() {
-  for (const id of NUM_FIELDS) $(id).value = state.settings[id];
-  $('elevation').checked = state.settings.elevation;
-  $('elevationSource').value = state.settings.elevationSource;
-  $('exaggeration').disabled = !state.settings.elevation;
-  $('elevationSource').disabled = !state.settings.elevation;
-  $('elev-credit').textContent = state.settings.elevation ? ELEVATION_SOURCES[state.settings.elevationSource].attribution + '.' : '';
+// ------------------------------------------------------------------ settings binding
+const get = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
+const set = (obj, path, v) => {
+  const keys = path.split('.');
+  const last = keys.pop();
+  keys.reduce((o, k) => (o[k] ??= {}), obj)[last] = v;
+};
 
-  const box = $('layers');
+/** id -> settings path; the input type decides how values are read. */
+const BINDINGS = {
+  widthMM: 'widthMM', baseMM: 'baseMM', cellMM: 'cellMM', elevation: 'elevation', autoExaggeration: 'autoExaggeration',
+  exaggeration: 'exaggeration', smoothing: 'smoothing', elevationSource: 'elevationSource', colorMode: 'colorMode',
+  bandCount: 'bandCount', gpxWidthMM: 'gpxWidthMM',
+  'frame-enabled': 'frame.enabled', 'frame-widthMM': 'frame.widthMM', 'frame-heightMM': 'frame.heightMM',
+  'frame-label': 'frame.label', 'frame-scaleBar': 'frame.scaleBar', 'frame-northArrow': 'frame.northArrow',
+  'frame-textDepthMM': 'frame.textDepthMM',
+};
+
+function readInput(el) {
+  if (el.type === 'checkbox') return el.checked;
+  if (el.type === 'number') return parseFloat(el.value);
+  if (el.tagName === 'SELECT' && /^-?\d+(\.\d+)?$/.test(el.value)) return parseFloat(el.value);
+  return el.value;
+}
+function writeInput(el, v) {
+  if (el.type === 'checkbox') el.checked = !!v;
+  else el.value = v ?? '';
+}
+function bindInput(el, path, after) {
+  el.addEventListener(el.type === 'text' ? 'input' : 'change', () => {
+    let v = readInput(el);
+    if (el.type === 'number') {
+      if (!Number.isFinite(v)) v = get(state.settings, path);
+      v = Math.min(parseFloat(el.max) || Infinity, Math.max(parseFloat(el.min) || -Infinity, v));
+      el.value = v;
+    }
+    set(state.settings, path, v);
+    after?.();
+    refreshDependents();
+    updateAreaCard();
+  });
+}
+for (const [id, path] of Object.entries(BINDINGS)) bindInput($(id), path);
+$('shape').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (!b) return;
+  state.settings.shape = b.dataset.v;
+  renderSettings();
+  if (state.bbox) setBBox(state.bbox);
+});
+for (const el of document.querySelectorAll('input[data-color]')) {
+  el.addEventListener('input', () => {
+    state.settings.colors[el.dataset.color] = el.value;
+    preview.setColor(el.dataset.color, el.value);
+    renderLegend();
+  });
+}
+
+function refreshDependents() {
+  const s = state.settings;
+  const show = { elevation: s.elevation, bands: s.colorMode === 'bands', frame: s.frame.enabled };
+  for (const el of document.querySelectorAll('[data-needs]')) el.hidden = !show[el.dataset.needs];
+  $('exaggeration').disabled = s.autoExaggeration;
+  $('elev-credit').textContent = s.elevation ? ELEVATION_SOURCES[s.elevationSource].attribution + ' · ' : '';
+  for (const b of $('shape').querySelectorAll('button')) b.classList.toggle('active', b.dataset.v === s.shape);
+  renderBandColors();
+}
+
+function renderBandColors() {
+  const box = $('band-colors');
+  const n = state.settings.bandCount;
   box.innerHTML = '';
-  for (const l of LAYERS) {
-    const row = document.createElement('div');
-    row.className = 'layer';
-    const colorKey = l.part ?? l.id;
-    row.innerHTML = l.fixed
-      ? `<span></span><span>${l.label}</span>`
-      : `<input type="checkbox" id="layer-${l.id}" ${state.settings.layers[l.id] ? 'checked' : ''} /><label for="layer-${l.id}">${l.label}</label>`;
-    if (!l.part) {
-      const c = document.createElement('input');
-      c.type = 'color';
-      c.value = state.settings.colors[colorKey];
-      c.title = `${l.label} color`;
-      c.addEventListener('input', () => { state.settings.colors[colorKey] = c.value; refreshPreviewColors(); });
-      row.appendChild(c);
-    } else row.appendChild(document.createElement('span'));
-    box.appendChild(row);
-    row.querySelector('input[type=checkbox]')?.addEventListener('change', (e) => { state.settings.layers[l.id] = e.target.checked; });
+  for (let k = 0; k < n; k++) {
+    const c = document.createElement('input');
+    c.type = 'color';
+    c.value = state.settings.bandColors[k] ?? DEFAULT_BANDS[k];
+    c.title = k === 0 ? 'Lowest band (terrain colour)' : `Band ${k + 1}`;
+    c.addEventListener('input', () => {
+      state.settings.bandColors[k] = c.value;
+      preview.setColor(k === 0 ? 'terrain' : `band${k + 1}`, c.value);
+      renderLegend();
+    });
+    box.appendChild(c);
   }
 }
 
-for (const id of NUM_FIELDS) {
-  $(id).addEventListener('change', () => {
-    const v = parseFloat($(id).value);
-    if (Number.isFinite(v)) state.settings[id] = v;
-    $(id).value = state.settings[id];
-    updateAreaInfo();
-  });
+function renderLayers() {
+  const box = $('layers');
+  box.innerHTML = '';
+  const s = state.settings;
+  const terrain = document.createElement('div');
+  terrain.className = 'lyr';
+  terrain.innerHTML = '<div class="head"><span class="fixed">Terrain & base</span></div>';
+  terrain.querySelector('.head').appendChild(colorInput('terrain'));
+  box.appendChild(terrain);
+  for (const l of LAYERS) {
+    const el = document.createElement('div');
+    el.className = 'lyr' + (s.layers[l.id] ? '' : ' off');
+    el.innerHTML = `<div class="head"><label class="switch"><input type="checkbox" ${s.layers[l.id] ? 'checked' : ''} /><span></span>${l.label}</label></div>`;
+    el.querySelector('.head').appendChild(colorInput(l.id));
+    el.querySelector('input[type=checkbox]').addEventListener('change', (e) => {
+      s.layers[l.id] = e.target.checked;
+      el.classList.toggle('off', !e.target.checked);
+      updateAreaCard();
+    });
+    if (l.options || l.hint) {
+      const body = document.createElement('div');
+      body.className = 'body';
+      if (l.hint) body.insertAdjacentHTML('beforeend', `<p class="hint">${l.hint}</p>`);
+      for (const o of l.options ?? []) {
+        if (o.layer) {
+          const lab = document.createElement('label');
+          lab.className = 'switch';
+          lab.innerHTML = `<input type="checkbox" ${s.layers[o.layer] ? 'checked' : ''} /><span></span>${o.label}`;
+          lab.querySelector('input').addEventListener('change', (e) => { s.layers[o.layer] = e.target.checked; });
+          body.appendChild(lab);
+        } else {
+          const lab = document.createElement('label');
+          lab.innerHTML = `${o.label} <span class="unit">${o.unit}</span><input type="number" min="${o.min}" max="${o.max}" step="${o.step}" value="${s[o.key]}" />`;
+          bindInput(lab.querySelector('input'), o.key);
+          body.appendChild(lab);
+        }
+      }
+      el.appendChild(body);
+    }
+    box.appendChild(el);
+  }
 }
-$('elevation').addEventListener('change', (e) => { state.settings.elevation = e.target.checked; renderSettings(); });
-$('elevationSource').addEventListener('change', (e) => { state.settings.elevationSource = e.target.value; renderSettings(); });
 
+function colorInput(id) {
+  const c = document.createElement('input');
+  c.type = 'color';
+  c.value = state.settings.colors[id];
+  c.title = 'Colour in preview and 3MF';
+  c.addEventListener('input', () => {
+    state.settings.colors[id] = c.value;
+    preview.setColor(id, c.value);
+    renderLegend();
+  });
+  return c;
+}
+
+function renderSettings() {
+  for (const [id, path] of Object.entries(BINDINGS)) writeInput($(id), get(state.settings, path));
+  for (const el of document.querySelectorAll('input[data-color]')) el.value = state.settings.colors[el.dataset.color];
+  renderLayers();
+  refreshDependents();
+  updateAreaCard();
+}
+
+$('preset').addEventListener('change', (e) => {
+  const p = PRESETS[e.target.value];
+  e.target.value = '';
+  if (!p) return;
+  const { hintKm, layers, frame, ...rest } = p;
+  Object.assign(state.settings, rest);
+  Object.assign(state.settings.layers, layers);
+  if (frame) Object.assign(state.settings.frame, frame);
+  renderSettings();
+  setStatus(`Preset applied. Works best for areas around ${hintKm} km wide.`);
+});
+
+// ------------------------------------------------------------------ GPX
 $('gpx').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   const info = $('gpx-info');
@@ -204,151 +477,252 @@ $('gpx').addEventListener('change', async (e) => {
   try {
     state.gpx = parseGpx(await file.text());
     state.gpxName = file.name;
-    gpxLayer?.remove();
-    gpxLayer = L.polyline(state.gpx.map((l) => l.map(([lon, lat]) => [lat, lon])), { color: state.settings.colors.gpx, weight: 4 }).addTo(map);
+    showGpx();
     const b = linesBBox(state.gpx);
-    const padX = (b.east - b.west) * 0.08 || 0.002;
-    const padY = (b.north - b.south) * 0.08 || 0.002;
-    if (!state.bbox) setBBox({ west: b.west - padX, south: b.south - padY, east: b.east + padX, north: b.north + padY }, { fit: true });
-    else map.fitBounds(gpxLayer.getBounds(), { padding: [30, 30] });
-    info.hidden = false;
-    info.textContent = `${file.name}: ${state.gpx.reduce((n, l) => n + l.length, 0)} points.`;
+    const padX = (b.east - b.west) * 0.1 || 0.003;
+    const padY = (b.north - b.south) * 0.1 || 0.003;
+    setBBox({ west: b.west - padX, south: b.south - padY, east: b.east + padX, north: b.north + padY }, { fit: true });
   } catch (err) {
     state.gpx = null;
     info.hidden = false;
-    info.innerHTML = `<span class="error">${err.message}</span>`;
+    info.innerHTML = `<span class="error">${escapeHtml(err.message)}</span>`;
   }
+  e.target.value = '';
 });
+$('gpx-clear').addEventListener('click', () => { state.gpx = null; state.gpxName = ''; showGpx(); });
+function showGpx() {
+  gpxLayer?.remove();
+  gpxLayer = null;
+  const info = $('gpx-info');
+  $('gpx-tools').hidden = !state.gpx;
+  info.hidden = !state.gpx;
+  if (!state.gpx) return;
+  gpxLayer = L.polyline(state.gpx.map((l) => l.map(([lon, lat]) => [lat, lon])), { color: state.settings.colors.gpx, weight: 4 }).addTo(map);
+  const pts = state.gpx.reduce((n, l) => n + l.length, 0);
+  let km = 0;
+  for (const l of state.gpx) for (let i = 1; i < l.length; i++) {
+    km += Math.hypot((l[i][0] - l[i - 1][0]) * cosLat(l[i][1]), l[i][1] - l[i - 1][1]) * 111.32;
+  }
+  info.textContent = `${state.gpxName}: ${km.toFixed(1)} km, ${pts.toLocaleString()} points. Embossed as its own part.`;
+}
 
-// ---------------------------------------------------------------- tabs
+// ------------------------------------------------------------------ panel + view tabs
+for (const b of document.querySelectorAll('.ptabs button')) {
+  b.addEventListener('click', () => {
+    for (const x of document.querySelectorAll('.ptabs button')) x.classList.toggle('active', x === b);
+    for (const p of document.querySelectorAll('[data-pane]')) p.classList.toggle('active', p.dataset.pane === b.dataset.tab);
+  });
+}
 function showView(name) {
-  for (const b of document.querySelectorAll('.tabs button')) b.classList.toggle('active', b.dataset.view === name);
+  for (const b of document.querySelectorAll('.tabs > button')) b.classList.toggle('active', b.dataset.view === name);
   $('map').classList.toggle('active', name === 'map');
   $('preview').classList.toggle('active', name === 'preview');
+  document.querySelector('.viewtools').hidden = name !== 'preview' || !state.result;
   if (name === 'map') map.invalidateSize();
   else preview.resize();
 }
-for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => showView(b.dataset.view));
+for (const b of document.querySelectorAll('.tabs > button')) b.addEventListener('click', () => showView(b.dataset.view));
 const preview = new Preview($('preview'));
+$('cam-angle').addEventListener('click', () => preview.view('angle'));
+$('cam-top').addEventListener('click', () => preview.view('top'));
+$('cam-front').addEventListener('click', () => preview.view('front'));
 
-// ---------------------------------------------------------------- generate
+// ------------------------------------------------------------------ generation
 function setStatus(text, isError = false) {
   $('status').textContent = text;
   $('status').classList.toggle('error', isError);
 }
-function setProgress(f) {
-  $('progress').hidden = f == null;
-  $('progress').firstElementChild.style.width = `${Math.round((f ?? 0) * 100)}%`;
+function setProgress(fraction, step) {
+  $('progress').hidden = fraction == null;
+  $('progress').querySelector('.bar > div').style.width = `${Math.round((fraction ?? 0) * 100)}%`;
+  $('progress').querySelector('span').textContent = step ?? '';
+}
+function setBusy(busy) {
+  state.busy = busy;
+  $('cancel').hidden = !busy;
+  $('generate').hidden = busy;
+  drawShape();
+  updateAreaCard();
 }
 
-function modelParts() {
-  const labels = { terrain: 'Terrain', water: 'Water', green: 'Parks & forest', roads: 'Roads', rail: 'Railways', buildings: 'Buildings', gpx: 'GPX route' };
-  return PART_ORDER.map((id) => ({ id, name: id, label: labels[id], color: state.settings.colors[id], mesh: state.model.parts[id] }));
-}
-function refreshPreviewColors() {
-  if (!state.model) return;
-  for (const m of preview.group?.children ?? []) m.material.color.set(state.settings.colors[m.name]);
-  preview.renderLegend(modelParts());
+let worker = null;
+let jobId = 0;
+function runWorker(input, onProgress) {
+  worker ??= new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  const id = ++jobId;
+  return new Promise((resolve, reject) => {
+    worker.onmessage = (e) => {
+      const msg = e.data;
+      if (msg.id !== id) return;
+      if (msg.type === 'progress') onProgress(msg.step, msg.fraction);
+      else if (msg.type === 'done') resolve(msg);
+      else reject(new Error(msg.message));
+    };
+    worker.onerror = (e) => reject(new Error(e.message || 'Model builder crashed'));
+    state.abort.signal.addEventListener('abort', () => {
+      worker.terminate();
+      worker = null;
+      reject(new DOMException('Cancelled', 'AbortError'));
+    });
+    worker.postMessage({ id, input });
+  });
 }
 
 $('generate').addEventListener('click', generate);
 $('cancel').addEventListener('click', () => state.abort?.abort());
 
 async function generate() {
-  if (!state.bbox) return;
+  if (!state.bbox || state.busy) return;
   const bbox = { ...state.bbox };
   const s = structuredClone(state.settings);
-  const ctrl = (state.abort = new AbortController());
-  $('generate').disabled = true;
-  $('cancel').hidden = false;
-  for (const b of ['export-3mf', 'export-stl']) $(b).disabled = true;
+  state.abort = new AbortController();
+  const signal = state.abort.signal;
+  setBusy(true);
+  for (const b of ['export-3mf', 'export-stl', 'export-zip']) $(b).disabled = true;
   const t0 = performance.now();
+  const cache = state.cache;
 
   try {
-    const { width, height } = bboxSizeMeters(bbox);
-    const osmAllowed = width / 1000 <= MAX_OSM_SIDE_KM && height / 1000 <= MAX_OSM_SIDE_KM;
-    if (!osmAllowed) for (const k of Object.keys(s.layers)) s.layers[k] = false;
-    const heightMM = (height / width) * s.widthMM;
-    const { cols, rows } = gridSize(s.widthMM, heightMM, s.cellMM);
+    const { width, height, osmOff } = areaLimits();
+    if (osmOff) for (const k of Object.keys(s.layers)) s.layers[k] = false;
+    const { cols, rows } = gridSize(s.widthMM, (height / width) * s.widthMM, s.cellMM);
+    const bboxKey = JSON.stringify(bbox);
 
     let elevation = null;
     if (s.elevation) {
-      setStatus('Fetching elevation…');
-      setProgress(0);
-      const res = await fetchElevationGrid(bbox, cols, rows, {
-        sourceId: s.elevationSource,
-        signal: ctrl.signal,
-        onProgress: (f) => setProgress(f * 0.4),
-      });
-      elevation = res.grid;
+      const key = `${bboxKey}|${cols}x${rows}|${s.elevationSource}`;
+      if (cache.elevation?.key === key) elevation = cache.elevation.grid;
+      else {
+        setProgress(0, 'Downloading elevation tiles');
+        const res = await fetchElevationGrid(bbox, cols, rows, {
+          sourceId: s.elevationSource, signal,
+          onProgress: (f) => setProgress(f * 0.3, 'Downloading elevation tiles'),
+        });
+        elevation = res.grid;
+        cache.elevation = { key, grid: elevation };
+      }
     }
 
     let features = null;
-    const query = buildQuery(bbox, s.layers);
+    const query = buildQuery(bbox, { ...s.layers, roofs: undefined });
     if (query) {
-      setStatus('Fetching OpenStreetMap data… (large cities can take up to a minute)');
-      setProgress(0.45);
-      features = parseOverpass(await fetchOverpass(query, { signal: ctrl.signal }), { defaultBuildingHeightM: s.defaultBuildingHeightM });
+      const key = `${bboxKey}|${query}`;
+      if (cache.features?.key === key) features = cache.features.data;
+      else {
+        setProgress(0.32, 'Downloading OpenStreetMap data (large cities can take a minute)');
+        features = parseOverpass(await fetchOverpass(query, { signal }), { defaultBuildingHeightM: s.defaultBuildingHeightM });
+        cache.features = { key, data: features, defaultH: s.defaultBuildingHeightM };
+      }
+      if (cache.features.defaultH !== s.defaultBuildingHeightM) {
+        // re-parse is cheap compared to re-downloading; apply the new default height
+        for (const b of [...features.buildings, ...features.buildingParts]) {
+          if (b.heightGuessed) b.heightM = s.defaultBuildingHeightM;
+        }
+        cache.features.defaultH = s.defaultBuildingHeightM;
+      }
     }
 
-    setStatus('Building 3D model…');
-    setProgress(0.8);
-    await new Promise((r) => setTimeout(r, 30)); // let the UI paint
-    state.model = buildModel({ bbox, settings: s, elevation, cols, rows, features, gpx: state.gpx });
-    state.model.bbox = bbox;
-    setProgress(1);
-
-    const parts = modelParts();
-    showView('preview');
-    preview.show(parts, state.model.stats);
-    const tris = parts.reduce((n, p) => n + p.mesh.triCount, 0);
-    const st = state.model.stats;
-    setStatus(
-      `Done in ${((performance.now() - t0) / 1000).toFixed(1)} s · ${st.widthMM.toFixed(0)} × ${st.heightMM.toFixed(0)} × ${st.maxZ.toFixed(1)} mm · ` +
-      `${tris.toLocaleString()} triangles` +
-      (st.elevationRange ? ` · elevation ${Math.round(st.elevationRange[0])}–${Math.round(st.elevationRange[1])} m` : '') +
-      (features ? ` · ${features.buildings.length.toLocaleString()} buildings` : '') +
-      (!osmAllowed ? ' · area too large for map layers, terrain only' : ''),
+    const msg = await runWorker(
+      { bbox, settings: s, elevation, cols, rows, features, gpx: state.gpx },
+      (step, f) => setProgress(0.55 + f * 0.45, step),
     );
-    for (const b of ['export-3mf', 'export-stl']) $(b).disabled = false;
+    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s };
+    const parts = coloredParts();
+    showView('preview');
+    preview.show(parts, msg.stats);
+    renderStats();
+    renderLegend();
+    setStatus(`Model ready in ${((performance.now() - t0) / 1000).toFixed(1)} s.${osmOff ? ' Area too large for map layers: terrain only.' : ''}`);
+    for (const b of ['export-3mf', 'export-stl', 'export-zip']) $(b).disabled = false;
   } catch (err) {
-    if (ctrl.signal.aborted) setStatus('Cancelled.');
+    if (signal.aborted) setStatus('Cancelled.');
     else { console.error(err); setStatus(err.message || String(err), true); }
   } finally {
     state.abort = null;
-    $('cancel').hidden = true;
     setProgress(null);
-    updateAreaInfo();
+    setBusy(false);
   }
 }
 
-// ---------------------------------------------------------------- export
+function partColor(p) {
+  const s = state.settings;
+  if (p.id === 'terrain' && state.result?.stats.bandEdges) return s.bandColors[0] ?? DEFAULT_BANDS[0];
+  if (p.band != null) return s.bandColors[p.band] ?? DEFAULT_BANDS[p.band];
+  return s.colors[p.id] ?? '#cccccc';
+}
+function coloredParts() {
+  return state.result.parts.map((p) => ({ ...p, color: partColor(p) }));
+}
+
+function renderStats() {
+  const { stats } = state.result;
+  const c = stats.counts;
+  const rows = [
+    ['Size', `${stats.widthMM.toFixed(0)} × ${stats.heightMM.toFixed(0)} × ${stats.maxZ.toFixed(1)} mm`],
+    ['Scale', `1 : ${stats.scale.toLocaleString()}`],
+  ];
+  if (stats.elevationRange) {
+    rows.push(['Elevation', `${Math.round(stats.elevationRange[0])} – ${Math.round(stats.elevationRange[1])} m`]);
+    rows.push(['Exaggeration', `${stats.exaggeration}×`]);
+  }
+  if (c.buildings) rows.push(['Buildings', `${c.buildings.toLocaleString()}${c.roofs ? ` (${c.roofs.toLocaleString()} roofs)` : ''}`]);
+  if (c.roads) rows.push(['Roads', c.roads.toLocaleString()]);
+  if (c.water || c.waterways) rows.push(['Water', `${c.water ?? 0} areas, ${c.waterways ?? 0} rivers`]);
+  if (c.green) rows.push(['Green areas', c.green.toLocaleString()]);
+  rows.push(['Triangles', stats.triangles.toLocaleString()]);
+  const el = $('stats');
+  el.hidden = false;
+  el.innerHTML = `<h4>Model</h4><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+}
+
+function renderLegend() {
+  if (!state.result) return;
+  const el = $('legend');
+  el.hidden = false;
+  el.innerHTML = '<h4>Parts <span class="muted">(3MF order)</span></h4>';
+  coloredParts().forEach((p, k) => {
+    const lab = document.createElement('label');
+    const visible = preview.meshes.get(p.id)?.visible ?? true;
+    lab.innerHTML = `<input type="checkbox" ${visible ? 'checked' : ''} /><i style="background:${p.color}"></i>${escapeHtml(p.label)}<span class="slot">${k + 1}</span>`;
+    lab.querySelector('input').addEventListener('change', (e) => preview.setVisible(p.id, e.target.checked));
+    el.appendChild(lab);
+  });
+}
+
+// ------------------------------------------------------------------ export
 function download(bytes, name, type) {
   const url = URL.createObjectURL(new Blob([bytes], { type }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
-const baseName = () => {
-  const b = state.model.bbox;
+function baseName() {
+  const label = state.result.settings.frame.label?.trim();
+  if (label) return `topoforge_${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+  const b = state.result.bbox;
   return `topoforge_${((b.south + b.north) / 2).toFixed(4)}_${((b.west + b.east) / 2).toFixed(4)}`;
-};
+}
 const attribution = () =>
-  'Map data © OpenStreetMap contributors (ODbL)' + (state.settings.elevation ? '; ' + ELEVATION_SOURCES[state.settings.elevationSource].attribution : '');
+  'Map data © OpenStreetMap contributors (ODbL)' + (state.result.settings.elevation ? '; ' + ELEVATION_SOURCES[state.result.settings.elevationSource].attribution : '');
 
 $('export-stl').addEventListener('click', () => {
-  download(writeSTL(modelParts().map((p) => p.mesh), baseName()), `${baseName()}.stl`, 'model/stl');
+  download(writeSTL(visibleParts().map((p) => p.mesh), baseName()), `${baseName()}.stl`, 'model/stl');
+});
+$('export-zip').addEventListener('click', () => {
+  download(writeSTLZip(visibleParts(), baseName()), `${baseName()}_parts.zip`, 'application/zip');
 });
 $('export-3mf').addEventListener('click', () => {
-  const parts = modelParts().map((p) => ({ name: p.label, color: p.color, mesh: p.mesh }));
+  const parts = visibleParts().map((p) => ({ name: p.label, color: p.color, mesh: p.mesh }));
   download(write3MF(parts, { title: baseName(), attribution: attribution() }), `${baseName()}.3mf`, 'model/3mf');
 });
+/** Parts hidden in the preview legend are left out of exports too. */
+const visibleParts = () => coloredParts().filter((p) => preview.meshes.get(p.id)?.visible !== false);
 
-// ---------------------------------------------------------------- projects
+// ------------------------------------------------------------------ projects
 $('save').addEventListener('click', () => {
-  const data = { app: 'topoforge', version: 1, bbox: state.bbox, settings: state.settings, gpx: state.gpx, gpxName: state.gpxName };
+  const data = { app: 'topoforge', version: 2, bbox: state.bbox, settings: state.settings, gpx: state.gpx, gpxName: state.gpxName };
   download(JSON.stringify(data), 'topoforge-project.json', 'application/json');
 });
 $('load').addEventListener('change', async (e) => {
@@ -357,25 +731,28 @@ $('load').addEventListener('change', async (e) => {
   try {
     const data = JSON.parse(await file.text());
     if (data.app !== 'topoforge') throw new Error('Not a TopoForge project file');
-    state.settings = { ...state.settings, ...data.settings, layers: { ...state.settings.layers, ...data.settings?.layers }, colors: { ...state.settings.colors, ...data.settings?.colors } };
+    const d = defaultSettings();
+    const s = data.settings ?? {};
+    state.settings = { ...d, ...s, layers: { ...d.layers, ...s.layers }, colors: { ...d.colors, ...s.colors }, frame: { ...d.frame, ...s.frame }, bandColors: s.bandColors ?? d.bandColors };
     state.gpx = data.gpx ?? null;
     state.gpxName = data.gpxName ?? '';
-    gpxLayer?.remove();
-    if (state.gpx) gpxLayer = L.polyline(state.gpx.map((l) => l.map(([lon, lat]) => [lat, lon])), { color: state.settings.colors.gpx, weight: 4 }).addTo(map);
+    showGpx();
     renderSettings();
     if (data.bbox) setBBox(data.bbox, { fit: true });
-    setStatus(`Loaded ${file.name}.`);
+    setStatus(`Opened ${file.name}.`);
   } catch (err) {
     setStatus(err.message, true);
   }
   e.target.value = '';
 });
 
-// ---------------------------------------------------------------- boot
-renderSettings();
+// ------------------------------------------------------------------ boot
 {
-  const area = new URLSearchParams(location.search).get('area');
-  const v = area?.split(',').map(Number);
+  const params = new URLSearchParams(location.search);
+  const shape = params.get('shape');
+  if (SHAPES[shape]) state.settings.shape = shape;
+  renderSettings();
+  const v = params.get('area')?.split(',').map(Number);
   if (v?.length === 4 && v.every(Number.isFinite) && v[0] < v[2] && v[1] < v[3]) {
     setBBox({ west: v[0], south: v[1], east: v[2], north: v[3] }, { fit: true });
   }
