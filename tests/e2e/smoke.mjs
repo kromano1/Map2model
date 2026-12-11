@@ -117,6 +117,9 @@ try {
   const slots = [...cfg.matchAll(/<part[\s\S]*?key="extruder" value="(\d+)"/g)].map((m) => +m[1]);
   console.log('filament slots:', slots.join(','));
   check(slots.length === objects.length - 1 && Math.max(...slots) <= 4, 'parts should be assigned to at most 4 filament slots');
+  const slotOf = (name) => slots[objects.findIndex((o) => o.startsWith(name))];
+  check(slotOf('Roads') !== slotOf('Water'), 'roads must not print in the water filament');
+  check(slotOf('Trees') === slotOf('Parks'), 'trees should share the parks filament');
   for (const want of ['Terrain', 'Parks', 'Water', 'Roads', 'Trees', 'Buildings']) {
     check(objects.some((o) => o.startsWith(want)), '3MF missing part ' + want);
   }
