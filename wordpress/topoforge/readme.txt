@@ -4,7 +4,7 @@ Tags: map, 3d printing, stl, 3mf, openstreetmap
 Requires at least: 5.0
 Tested up to: 7.2
 Requires PHP: 7.2
-Stable tag: 1.9.0
+Stable tag: 2.0.0
 License: MIT
 
 Turn any place on Earth into a 3D-printable model and export 3MF or STL, right in the browser.
@@ -59,6 +59,11 @@ Foundation. Elevation © Mapterhorn and Terrain Tiles (Mapzen/Tilezen) on AWS.
 Search by Nominatim. Label font: Helvetiker (three.js examples).
 
 == Changelog ==
+
+= 2.0.0 =
+* Fixed floating regions in slicers: raised building parts are filled down to the ground
+* Water waves off by default (they sliced into thousands of tiny islands)
+* Skips buildings narrower than a nozzle line and lone road slivers; wider park paths
 
 = 1.9.0 =
 * Step 1 shows Next instead of Generate and downloads

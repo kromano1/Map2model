@@ -37,8 +37,13 @@ export const DEFAULTS = {
   greenHeightMM: 0.3,
   sandHeightMM: 0.15,
   waterRecessMM: 0.4,
-  waterWaves: true,
-  waveMM: 0.18,
+  // off by default: ripples lower than two print layers slice into thousands
+  // of tiny islands (one per crest), which print slowly and string
+  waterWaves: false,
+  waveMM: 0.4,
+  // OSM building parts that start above the ground (sky bridges, overhanging
+  // floors, canopies) would float in the print: fill them down to the ground
+  keepRaisedParts: false,
   treeScale: 1,
   minTreeMM: 1.0,
   maxTrees: 9000,
@@ -55,6 +60,7 @@ export const PART_LABELS = {
 };
 
 const SINK = 0.4; // how far features reach into the terrain (mm)
+const MIN_PRINTABLE_MM = 0.45; // about one 0.4 mm nozzle line
 
 /** Grid dimensions for a model; keeps node count bounded. */
 export function gridSize(widthMM, heightMM, cellMM, maxNodes = 400000) {
@@ -177,7 +183,7 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
   const sand = features && layers.sand ? subtractPolygons(unionPolygons(areaToMM(features.sand ?? [])), [...allWater, ...green]) : [];
 
   // gentle ripples on water surfaces, in [0,1]
-  const waveAmp = s.waterWaves ? s.waveMM : 0;
+  const waveAmp = s.waterWaves ? Math.max(0.4, s.waveMM) : 0;
   const wave = (x, y) => {
     const k = (2 * Math.PI) / 2.6;
     return 0.5 + 0.25 * Math.sin(k * (x * 0.94 + y * 0.34)) + 0.25 * Math.sin(k * 1.37 * (-x * 0.42 + y * 0.91) + 1.3);
@@ -296,7 +302,11 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
         const base = offset;
         offset += part.length - 1;
         const top = deck ? (i) => deck[base + i] + heightMM : (i, x, y) => ground(x, y) + heightMM;
-        addRibbon(mesh, part, widthMM, top, (i, x, y) => ground(x, y) - SINK);
+        // a stub shorter than a third of the road's width is covered by the joints
+        // at its ends; on its own it is just a sliver island for the slicer
+        let len = 0;
+        for (let i = 1; i < part.length; i++) len += Math.hypot(part[i][0] - part[i - 1][0], part[i][1] - part[i - 1][1]);
+        if (len >= widthMM / 3 || pieces.length === 1) addRibbon(mesh, part, widthMM, top, (i, x, y) => ground(x, y) - SINK);
         if (k > 0) {
           const c = part[0];
           addJoint(mesh, c, widthMM, (deck ? deck[base] : ground(c[0], c[1])) + heightMM, ground(c[0], c[1]) - SINK);
@@ -342,7 +352,7 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
     counts.parkPaths = 0;
     if (!layers.paths && layers.parkPaths && green.length) {
       const inGreen = makePolygonTest(green);
-      const pathW = Math.max(0.4, s.minRoadMM * 0.7);
+      const pathW = Math.max(0.5, s.minRoadMM * 0.7); // solid on a 0.4 mm nozzle
       const pathH = Math.max(s.roadHeightMM * 0.6, s.greenHeightMM + 0.15);
       for (const r of features.roads) {
         if (!PATH_CLASSES.has(r.kind) || r.kind === 'track') continue;
@@ -440,8 +450,14 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
   if (features && layers.buildings) {
     const k = mm * s.buildingScale;
     const minArea = s.minBuildingAreaM2 * mm * mm;
+    // skip footprints narrower than a nozzle line: the slicer would drop them anyway
+    const wideEnough = (r) => {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const [x, y] of r) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      return Math.min(x1 - x0, y1 - y0) >= MIN_PRINTABLE_MM;
+    };
     const prep = (b) => clipPolygons([{ outer: toMM(b.outer), holes: (b.holes ?? []).map(toMM) }], outline.ring)
-      .filter((p) => Math.abs(ringArea(p.outer)) >= minArea);
+      .filter((p) => Math.abs(ringArea(p.outer)) >= minArea && wideEnough(p.outer));
     // outlines that have building:part children are replaced by those parts
     const parts3d = (features.buildingParts ?? []).flatMap((b) => prep(b).map((p) => ({ b, p })));
     const partCentres = parts3d.map(({ p }) => ringCentre(p.outer));
@@ -463,7 +479,7 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
       let roofM = pitched ? b.roof.heightM ?? defaultRoofHeightM(p.outer, mm, b.roof.shape) : 0;
       let wallM = pitched && b.heightIncludesRoof ? Math.max(b.heightM - roofM, b.heightM * 0.4) : b.heightM;
       if (pitched && b.heightIncludesRoof) roofM = b.heightM - wallM;
-      const minM = isPart ? b.minHeightM ?? 0 : 0;
+      const minM = isPart && s.keepRaisedParts ? b.minHeightM ?? 0 : 0;
       const zBottom = minM > 0 ? lo + minM * k : lo - SINK;
       const zEave = Math.max(lo + Math.max(wallM * k, s.minBuildingMM), zBottom + s.minBuildingMM * 0.5, hi + 0.3);
       const roofMM = roofM * k;

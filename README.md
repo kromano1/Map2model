@@ -180,6 +180,13 @@ for heavy traffic, run your own tile and Overpass servers.
   body. In the 3MF, later parts take priority where parts overlap.
 - Every part except font outlines is a closed, consistently oriented solid;
   the unit tests check this edge by edge.
+- Nothing floats: building parts that start above the ground in OSM (sky
+  bridges, overhanging floors, canopies) are filled down to the ground unless
+  you ask to keep them (then they need supports). Footprints narrower than a
+  nozzle line are skipped, road stubs that would be lone slivers are dropped,
+  and park paths are at least 0.5 mm wide.
+- Water waves are off by default and at least 0.4 mm (two layers) high when
+  on: lower ripples slice into thousands of tiny islands.
 
 ## Host it
 

@@ -277,6 +277,26 @@ describe('full model + exporters', () => {
     expect(model.stats.widthMM).toBeCloseTo(76, 0);
   });
 
+  it('fills raised building parts down to the ground unless asked to keep them floating', () => {
+    // a sky bridge: a building part starting 15 m up, with nothing below it
+    const raised = { ...features, buildings: [], buildingParts: [{ outer: sq(0.3, 0.3, 0.5, 0.4), holes: [], heightM: 30, minHeightM: 15, roof: { shape: 'flat' }, heightIncludesRoof: true }] };
+    const lowest = (keepRaisedParts) => {
+      const m = buildModel({ bbox, cols, rows, features: raised, elevation, settings: { widthMM: 60, cellMM: 1, layers, keepRaisedParts } });
+      const b = m.parts.find((p) => p.id === 'buildings').mesh;
+      let lo = Infinity;
+      for (let i = 2; i < b.pos.length; i += 3) lo = Math.min(lo, b.pos[i]);
+      return lo;
+    };
+    // filled down it starts in the ground; kept, it starts 15 m (x the model scale, ~3.6 mm) higher
+    expect(lowest(true) - lowest(false)).toBeGreaterThan(3);
+    // and filled down it reaches below the terrain surface (sunk like every other part)
+    const model = buildModel({ bbox, cols, rows, features: raised, elevation, settings: { widthMM: 60, cellMM: 1, layers } });
+    const terrain = model.parts.find((p) => p.id === 'terrain').mesh;
+    let terrainTop = -Infinity;
+    for (let i = 2; i < terrain.pos.length; i += 3) terrainTop = Math.max(terrainTop, terrain.pos[i]);
+    expect(lowest(false)).toBeLessThan(terrainTop);
+  });
+
   it('adds sea, piers, park paths and trees as closed solids', () => {
     const f2 = {
       ...features,

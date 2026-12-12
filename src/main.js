@@ -32,6 +32,7 @@ const LAYERS = [
       { key: 'defaultBuildingHeightM', label: 'Height if unknown', unit: 'm', min: 2, max: 100, step: 1 },
       { key: 'minBuildingAreaM2', label: 'Skip smaller than', unit: 'm²', min: 0, max: 500, step: 5 },
       { layer: 'roofs', label: 'Roof shapes (gabled, hipped, shed, dome…)' },
+      { flag: 'keepRaisedParts', label: 'Keep raised parts floating (sky bridges, canopies: needs supports)' },
       { layer: 'overtureHeights', label: 'Fill missing heights from Overture Maps' },
       { layer: 'overtureExtra', label: 'Add buildings missing from OSM (Overture)' },
     ],
@@ -51,8 +52,8 @@ const LAYERS = [
     hint: 'Lakes and the sea (from OSM coastlines) are flattened to one level; rivers follow the terrain.',
     options: [
       { key: 'waterRecessMM', label: 'Lake below shore', unit: 'mm', min: 0, max: 3, step: 0.1 },
-      { flag: 'waterWaves', label: 'Wave texture on the water' },
-      { key: 'waveMM', label: 'Wave height', unit: 'mm', min: 0.05, max: 1, step: 0.01 },
+      { flag: 'waterWaves', label: 'Wave texture on the water (slower to print)' },
+      { key: 'waveMM', label: 'Wave height (min 0.4)', unit: 'mm', min: 0.4, max: 1.5, step: 0.05 },
       { layer: 'piers', label: 'Piers, docks & breakwaters' },
     ],
   },
