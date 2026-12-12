@@ -587,3 +587,29 @@ describe('search suggestions (Photon)', async () => {
     expect(photonToPlace({ properties: { name: 'x' } })).toBe(null);
   });
 });
+
+describe('OpenStreetMap servers busy', () => {
+  it('goes round the servers again after a wait before giving up', async () => {
+    const { fetchOverpass } = await import('../src/data/overpass.js');
+    const calls = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      calls.push(new URL(url).host);
+      if (calls.length <= 2) return { ok: false, status: 504, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({ elements: [{ type: 'node', id: 1 }] }) };
+    };
+    const retries = [];
+    try {
+      const json = await fetchOverpass('q', { endpoints: ['https://a.example/api', 'https://b.example/api'], waits: [10, 10], onRetry: (m) => retries.push(m) });
+      expect(json.elements).toHaveLength(1);
+      expect(calls).toEqual(['a.example', 'b.example', 'a.example']);
+      expect(retries).toHaveLength(1);
+      expect(retries[0]).toMatch(/trying again/);
+      // all rounds failing: a clear error
+      globalThis.fetch = async () => ({ ok: false, status: 504, json: async () => ({}) });
+      await expect(fetchOverpass('q', { endpoints: ['https://a.example/api'], waits: [5] })).rejects.toThrow(/Could not load OpenStreetMap data/);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});

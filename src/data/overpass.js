@@ -79,28 +79,56 @@ export function buildQuery(bbox, layers) {
 }
 
 /** POST the query, trying each public endpoint in turn. */
-export async function fetchOverpass(query, { signal, endpoints = OVERPASS_ENDPOINTS } = {}) {
+let lastGood = 0; // the server that answered last time is asked first next time
+
+/**
+ * POST the query to the public Overpass servers. They are often busy, so when
+ * every server fails we wait and go round again (RETRY_WAITS), instead of
+ * giving up on the first spike.
+ * @param {(msg: string) => void} [opt.onRetry]  told before each wait
+ */
+export async function fetchOverpass(query, { signal, endpoints = OVERPASS_ENDPOINTS, onRetry, waits = RETRY_WAITS } = {}) {
   let lastErr;
-  for (const url of endpoints) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: 'data=' + encodeURIComponent(query),
-        signal,
-      });
-      if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
-      const json = await res.json();
-      if (typeof json.remark === 'string' && /runtime error|timed out/i.test(json.remark)) {
-        throw new Error(`${new URL(url).host}: ${json.remark}`);
+  const order = endpoints.map((_, i) => (i + lastGood) % endpoints.length);
+  for (let round = 0; round <= waits.length; round++) {
+    if (round > 0) {
+      const secs = Math.round(waits[round - 1] / 1000);
+      onRetry?.(`OpenStreetMap servers are busy, trying again in ${secs} s (attempt ${round + 1} of ${waits.length + 1})`);
+      await sleep(waits[round - 1], signal);
+    }
+    for (const i of order) {
+      const url = endpoints[i];
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'data=' + encodeURIComponent(query),
+          signal,
+        });
+        if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
+        const json = await res.json(); // an HTML error page lands in the catch
+        if (typeof json.remark === 'string' && /runtime error|timed out/i.test(json.remark)) {
+          throw new Error(`${new URL(url).host}: ${json.remark}`);
+        }
+        lastGood = i;
+        return json;
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        lastErr = err;
       }
-      return json;
-    } catch (err) {
-      if (signal?.aborted) throw err;
-      lastErr = err;
     }
   }
   throw new Error(`Could not load OpenStreetMap data (${lastErr?.message ?? 'no endpoint'}). Try a smaller area or try again in a minute.`);
+}
+
+const RETRY_WAITS = [4000, 10000];
+
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException('Cancelled', 'AbortError'));
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('Cancelled', 'AbortError')); }, { once: true });
+  });
 }
 
 function num(v) {

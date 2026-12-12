@@ -1130,7 +1130,8 @@ function updateGuide() {
   tab('frame').classList.toggle('done', hasArea && visited.has('frame'));
   for (const b of document.querySelectorAll('[data-next]')) b.disabled = !hasArea || state.busy;
   $('footer-next').disabled = !hasArea || state.busy;
-  const fresh = state.result && state.result.key === modelKey();
+  // a terrain-only fallback (OSM servers busy) is not a finished model
+  const fresh = state.result && state.result.key === modelKey() && !state.result.missingMap;
   for (const id of ['export-3mf', 'export-stl', 'export-zip']) $(id).classList.toggle('ready', !!fresh && id === 'export-3mf');
   document.body.classList.toggle('has-result', !!state.result);
   $('generate').classList.toggle('attention', hasArea && !state.busy && (!state.result || !fresh) && visited.has('model'));
@@ -1142,6 +1143,7 @@ function updateGuide() {
   else if (!hasArea) html = '<b>Step 1:</b> choose an area: search for a place, draw on the map, or use the map view.';
   else if (!visited.has('model')) html = '<b>Step 2:</b> check the model size, your printer and the filament colours in <b>Model</b>.';
   else if (!state.result) html = '<b>Step 3:</b> optionally pick map layers and a frame, then press <b>Generate model</b>.';
+  else if (state.result.missingMap && state.result.key === modelKey()) html = 'Only the terrain came through: the free OpenStreetMap servers were busy. Press <b>Generate model</b> again for buildings, roads and water (terrain-only downloads still work).';
   else if (!fresh) html = 'Settings changed since the last model: press <b>Generate model</b> to update it.';
   else html = '<b>Done!</b> Download the <b>3MF colour</b> file for Bambu Studio / OrcaSlicer, or an STL.';
   g.innerHTML = html;
@@ -1249,7 +1251,8 @@ async function generate() {
       else {
         setProgress(0.32, 'Downloading OpenStreetMap data (large cities can take a minute)');
         try {
-          features = parseOverpass(await fetchOverpass(query, { signal }), { defaultBuildingHeightM: s.defaultBuildingHeightM });
+          const raw = await fetchOverpass(query, { signal, onRetry: (msg) => setProgress(0.32, msg) });
+          features = parseOverpass(raw, { defaultBuildingHeightM: s.defaultBuildingHeightM });
           cache.features = { key, data: features, defaultH: s.defaultBuildingHeightM };
         } catch (e) {
           // The free OSM data servers are sometimes overloaded. Build the
@@ -1295,7 +1298,7 @@ async function generate() {
       { bbox, settings: s, elevation, cols, rows, features, gpx: state.gpx },
       (step, f) => setProgress(0.55 + f * 0.45, step),
     );
-    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s, usedOverture: state.usedOverture, key: modelKey() };
+    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s, usedOverture: state.usedOverture, key: modelKey(), missingMap: !!osmNote };
     const parts = coloredParts();
     showView('preview');
     preview.show(parts, msg.stats);

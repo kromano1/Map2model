@@ -203,6 +203,8 @@ try {
   await down.waitForSelector('#area-card dl');
   const st = await generateAndWait(down);
   check(/terrain only/.test(st), 'OSM outage should fall back to terrain only: ' + st);
+  check(!/Done!/.test(await down.textContent('#guide')), 'a terrain-only fallback must not say Done');
+  check(/Only the terrain came through/.test(await down.textContent('#guide')), 'guide should explain the missing map data');
   check(!(await down.isDisabled('#export-3mf')), 'terrain-only model should still download');
   await down.close();
   console.log(failed ? 'FAILED (page errors)' : 'OK');
