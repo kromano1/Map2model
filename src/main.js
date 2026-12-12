@@ -968,6 +968,10 @@ function renderLayers() {
     el.querySelector('input[type=checkbox]').addEventListener('change', (e) => {
       s.layers[l.id] = e.target.checked;
       el.classList.toggle('off', !e.target.checked);
+      // off: hide that part of the current model now (preview and downloads);
+      // on: shown again if the model has it, otherwise it needs Generate
+      if (preview.meshes.has(l.id)) preview.setVisible(l.id, e.target.checked);
+      renderLegend();
       updateAreaCard();
     });
     if (l.options || l.hint) {
@@ -1407,7 +1411,7 @@ function renderLegend() {
   el.appendChild(list);
   for (const p of coloredParts()) {
     const lab = document.createElement('label');
-    const visible = preview.meshes.get(p.id)?.visible ?? true;
+    const visible = layerOn(p.id) && (preview.meshes.get(p.id)?.visible ?? true);
     const slot = slotOf.get(p.id);
     const fil = filaments.find((f) => f.slot === slot);
     lab.innerHTML = `<input type="checkbox" ${visible ? 'checked' : ''} /><i style="background:${p.color}"></i>${escapeHtml(p.label)}`
@@ -1545,7 +1549,12 @@ $('export-3mf').addEventListener('click', () => {
     + filaments.map((f) => `${f.slot} = ${f.parts.join(' + ')}`).join(' · ') + '.');
 });
 /** Parts hidden in the preview legend are left out of exports too. */
-const visibleParts = () => coloredParts().filter((p) => preview.meshes.get(p.id)?.visible !== false);
+const visibleParts = () => coloredParts().filter((p) => layerOn(p.id) && preview.meshes.get(p.id)?.visible !== false);
+
+/** A part whose map layer has been switched off since the model was built is left out right away. */
+function layerOn(partId) {
+  return !Object.hasOwn(state.settings.layers, partId) || state.settings.layers[partId] !== false;
+}
 
 // ------------------------------------------------------------------ projects
 $('save').addEventListener('click', () => {
