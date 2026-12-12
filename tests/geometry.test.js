@@ -325,6 +325,17 @@ describe('full model + exporters', () => {
     expect(c.piers).toBe(2);
     expect(c.parkPaths).toBe(1);
     expect(c.trees).toBeGreaterThan(10); // forest fill + row + one mapped tree
+    // merged canopy: same trees, far fewer separate pieces, still closed solids
+    const merged = buildModel({
+      bbox, cols, rows, features: f2, elevation,
+      settings: { widthMM: 60, cellMM: 1, treeStyle: 'canopy', layers: { ...layers, trees: true, parkPaths: true, piers: true, forestTrees: true } },
+    });
+    const canopy = merged.parts.find((p) => p.id === 'trees').mesh;
+    expect(countBadEdges(canopy)).toBe(0);
+    expect(signedVolume(canopy)).toBeGreaterThan(0);
+    expect(merged.stats.counts.trees).toBe(c.trees);
+    expect(merged.stats.counts.canopies).toBeGreaterThan(0);
+    expect(merged.stats.counts.canopies).toBeLessThan(c.trees / 3);
     // the sea is flat at sea level (elevation is >= 400 m here, so it sits at the base)
     const water = model.parts.find((p) => p.id === 'water').mesh;
     let top = -Infinity;

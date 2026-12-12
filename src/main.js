@@ -72,6 +72,7 @@ const LAYERS = [
       { key: 'minTreeMM', label: 'Minimum width', unit: 'mm', min: 0.4, max: 5, step: 0.1 },
       { key: 'maxTrees', label: 'At most', unit: 'trees', min: 0, max: 30000, step: 500 },
       { layer: 'forestTrees', label: 'Fill forests with trees' },
+      { select: 'treeStyle', label: 'Tree style', choices: [['trees', 'Individual trees'], ['canopy', 'Merged canopy (prints cleaner)']] },
     ],
   },
   {
@@ -136,6 +137,7 @@ const SETTING_RULES = {
   shape: oneOf(SHAPES),
   printer: oneOf(['', 'custom', 'bambu-256', ...Object.keys(PRINTERS)]),
   slicer: oneOf(['bambu', 'generic']),
+  treeStyle: oneOf(['trees', 'canopy']),
   colorMode: oneOf(['single', 'bands']),
   elevationSource: oneOf(ELEVATION_SOURCES),
   areaKm: (v) => v === 'best' || v === 'fit' || range(0.05, 400)(v),
@@ -973,7 +975,15 @@ function renderLayers() {
       body.className = 'body';
       if (l.hint) body.insertAdjacentHTML('beforeend', `<p class="hint">${l.hint}</p>`);
       for (const o of l.options ?? []) {
-        if (o.flag) {
+        if (o.select) {
+          const lab = document.createElement('label');
+          lab.append(o.label);
+          const sel = document.createElement('select');
+          for (const [v, text] of o.choices) sel.append(new Option(text, v, false, s[o.select] === v));
+          sel.addEventListener('change', () => { s[o.select] = sel.value; updateAreaCard(); });
+          lab.append(sel);
+          body.appendChild(lab);
+        } else if (o.flag) {
           const lab = document.createElement('label');
           lab.className = 'switch';
           lab.innerHTML = `<input type="checkbox" ${s[o.flag] ? 'checked' : ''} /><span></span>${o.label}`;
@@ -1378,7 +1388,7 @@ function renderStats() {
   if (c.roads) rows.push(['Roads', c.roads.toLocaleString()]);
   if (c.water || c.waterways) rows.push(['Water', `${c.water ?? 0} area${c.water === 1 ? '' : 's'}, ${c.waterways ?? 0} river${c.waterways === 1 ? '' : 's'}${c.sea ? ', sea' : ''}${c.piers ? `, ${c.piers} pier${c.piers === 1 ? '' : 's'}` : ''}`]);
   if (c.green) rows.push(['Green areas', `${c.green.toLocaleString()}${c.parkPaths ? ` · ${c.parkPaths.toLocaleString()} path${c.parkPaths === 1 ? '' : 's'}` : ''}`]);
-  if (c.trees) rows.push(['Trees', c.trees.toLocaleString()]);
+  if (c.trees) rows.push(['Trees', c.canopies ? `${c.trees.toLocaleString()} merged into ${c.canopies.toLocaleString()} canopy shapes` : c.trees.toLocaleString()]);
   rows.push(['Triangles', stats.triangles.toLocaleString()]);
   const el = $('stats');
   el.hidden = false;

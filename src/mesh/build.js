@@ -47,6 +47,9 @@ export const DEFAULTS = {
   treeScale: 1,
   minTreeMM: 1.0,
   maxTrees: 9000,
+  // 'trees': one small solid per tree; 'canopy': the trees of each cluster
+  // merged into one solid that follows the ground (far fewer print islands)
+  treeStyle: 'trees',
   colorMode: 'single', // 'single' | 'bands'
   bandCount: 4,
   gpxWidthMM: 1.2,
@@ -433,10 +436,29 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
     }
     if (plant.length > s.maxTrees) plant.length = s.maxTrees;
     const greenTop = green.length ? makePolygonTest(green) : () => false;
-    for (const [x, y, r, h] of plant) {
-      const g = ground(x, y) + (greenTop([x, y]) ? s.greenHeightMM : 0);
-      addTree(treeMesh, x, y, ground(x, y) - SINK, g, r, h, x * 7.13 + y * 3.71);
-      counts.trees++;
+    if (s.treeStyle === 'canopy' && plant.length) {
+      // crowns grown a little so neighbouring trees join, then unioned into
+      // canopy shapes; each is draped like a park but higher
+      // grown by about one more crown radius, so trees of the same grove or row
+      // (up to ~two crowns apart) join into one shape
+      const circles = plant.map(([x, y, r]) => {
+        const R = r * 1.35 + Math.max(0.6, r);
+        return { outer: Array.from({ length: 12 }, (_, i) => [x + R * Math.cos((i / 12) * 2 * Math.PI), y + R * Math.sin((i / 12) * 2 * Math.PI)]), holes: [] };
+      });
+      const canopy = clipPolygons(unionPolygons(circles), outline.ring);
+      const heights = plant.map((t) => t[3]).sort((a, b) => a - b);
+      const canopyH = Math.max(s.minTreeMM, heights[heights.length >> 1] * 0.6);
+      for (const poly of canopy) {
+        const onGrass = greenTop(ringCentre(poly.outer)) ? s.greenHeightMM : 0;
+        if (addDrapedSolid(treeMesh, poly, surface, (x, y) => ground(x, y) + onGrass + canopyH, (x, y) => ground(x, y) - SINK)) counts.canopies = (counts.canopies ?? 0) + 1;
+      }
+      counts.trees = plant.length;
+    } else {
+      for (const [x, y, r, h] of plant) {
+        const g = ground(x, y) + (greenTop([x, y]) ? s.greenHeightMM : 0);
+        addTree(treeMesh, x, y, ground(x, y) - SINK, g, r, h, x * 7.13 + y * 3.71);
+        counts.trees++;
+      }
     }
   }
   add('trees', PART_LABELS.trees, treeMesh);

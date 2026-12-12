@@ -125,6 +125,9 @@ button and Generate becomes a quiet "Generate again".
   individually mapped trees (`natural=tree`, using `height` and
   `diameter_crown`), tree rows, and forests filled with trees. A cap on the
   tree count keeps big forests printable.
+  **Tree style → Merged canopy** joins the trees of each grove or row into
+  one solid that follows the ground (e.g. 543 Beacon Hill trees become 69
+  shapes), which slices into far fewer islands than separate trees.
 - Water, greenery and sand have **exact edges**: they follow the OSM polygon,
   not the grid.
 - **GPX routes** embossed as their own part.
