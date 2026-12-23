@@ -116,3 +116,75 @@ export function colorName(hex) {
   }
   return best;
 }
+
+// ---- how many filament changes a print will need --------------------------
+
+const layerCache = new WeakMap(); // mesh -> Map(layerMM -> Uint8Array)
+
+/** Which print layers a closed mesh has material in (1 = yes), from the bed up. */
+export function meshLayers(mesh, layerMM = 0.2) {
+  let byHeight = layerCache.get(mesh);
+  if (!byHeight) layerCache.set(mesh, (byHeight = new Map()));
+  if (byHeight.has(layerMM)) return byHeight.get(layerMM);
+  const { pos, idx } = mesh;
+  let maxZ = 0;
+  for (let i = 2; i < pos.length; i += 3) if (pos[i] > maxZ) maxZ = pos[i];
+  const n = Math.max(0, Math.ceil(maxZ / layerMM));
+  // slicers cut each layer at its middle; a closed solid has a cross-section
+  // there exactly when one of its triangles crosses that height
+  const diff = new Int32Array(n + 1);
+  for (let k = 0; k < idx.length; k += 3) {
+    const a = pos[idx[k] * 3 + 2], b = pos[idx[k + 1] * 3 + 2], c = pos[idx[k + 2] * 3 + 2];
+    const from = Math.max(0, Math.ceil(Math.min(a, b, c) / layerMM - 0.5));
+    const to = Math.min(n - 1, Math.floor(Math.max(a, b, c) / layerMM - 0.5));
+    if (to < from) continue;
+    diff[from]++;
+    diff[to + 1]--;
+  }
+  const out = new Uint8Array(n);
+  for (let k = 0, open = 0; k < n; k++) {
+    open += diff[k];
+    out[k] = open > 0 ? 1 : 0;
+  }
+  byHeight.set(layerMM, out);
+  return out;
+}
+
+/**
+ * Estimate the filament changes of a print. Each layer needs every filament
+ * that has material in it; the slicer orders them so a layer starts with the
+ * filament the one below ended with, whenever it can.
+ * @param {{id:string, mesh:object}[]} parts
+ * @param {Map<string, number>} slotOf  part id -> filament slot
+ * @returns {{changes:number, layers:number, mixedLayers:number}}
+ */
+export function estimateColorChanges(parts, slotOf, layerMM = 0.2) {
+  const sets = [];
+  for (const p of parts) {
+    const slot = slotOf.get(p.id);
+    if (!slot) continue;
+    meshLayers(p.mesh, layerMM).forEach((on, k) => { if (on) (sets[k] ??= new Set()).add(slot); });
+  }
+  // cheapest order by dynamic programming over the filament a layer ends with
+  let cost = null; // Map(last filament -> fewest changes so far)
+  let mixedLayers = 0;
+  let layers = 0;
+  for (const set of sets) {
+    if (!set) continue;
+    layers++;
+    if (set.size > 1) mixedLayers++;
+    const next = new Map();
+    for (const last of set) {
+      let best = Infinity;
+      if (!cost) best = set.size - 1;
+      else for (const [prev, c] of cost) {
+        // free start with the filament already loaded, unless it must also end the layer
+        const carries = set.has(prev) && (prev !== last || set.size === 1);
+        best = Math.min(best, c + set.size - (carries ? 1 : 0));
+      }
+      next.set(last, best);
+    }
+    cost = next;
+  }
+  return { changes: cost ? Math.min(...cost.values()) : 0, layers, mixedLayers };
+}

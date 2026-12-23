@@ -4,7 +4,7 @@ Tags: map, 3d printing, stl, 3mf, openstreetmap
 Requires at least: 5.0
 Tested up to: 7.2
 Requires PHP: 7.2
-Stable tag: 2.1.2
+Stable tag: 2.2.0
 License: MIT
 
 Turn any place on Earth into a 3D-printable model and export 3MF or STL, right in the browser.
@@ -59,6 +59,17 @@ Foundation. Elevation © Mapterhorn and Terrain Tiles (Mapzen/Tilezen) on AWS.
 Search by Nominatim. Label font: Helvetiker (three.js examples).
 
 == Changelog ==
+
+= 2.2.0 =
+* New: Flat map print style, with far fewer filament changes on multicolour printers
+* New: estimate of filament changes and purged filament for every model
+* New: settings are remembered in the visitor's browser; Reset button
+* New: Copy link shares the area with its settings; Save picture saves the 3D view
+* The 3D preview shows parts in the filament colour they will print in
+* Fixed: the "Best" area size button broke the map
+* Fixed: settings of one preset leaked into the next (e.g. mountain frame on a city)
+* Fixed: changing colours, slicer or filament count no longer asks for a rebuild, and changes made during a build are noticed
+* Fixed: streams were hidden under parks; interrupted drawing left the map stuck; a bad GPX file dropped the current route
 
 = 2.1.2 =
 * Retries the OpenStreetMap servers before falling back to terrain only

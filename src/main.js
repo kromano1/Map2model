@@ -3,6 +3,7 @@ import './style.css';
 import L from 'leaflet';
 import { searchPlace, suggestPlaces } from './data/geocode.js';
 import { bestView } from './data/bestview.js';
+import { geometryKey, encodeShare, decodeShare, withPersonal } from './settings-tools.js';
 import { sanitizeSettings, oneOf, cleanBBox, cleanLines } from './settings-sanitize.js';
 import { buildQuery, fetchOverpass, parseOverpass } from './data/overpass.js';
 import { fetchElevationGrid, ELEVATION_SOURCES } from './data/elevation.js';
@@ -13,7 +14,7 @@ import { SHAPES } from './geo/outline.js';
 import { gridSize, DEFAULTS, PART_LABELS } from './mesh/build.js';
 import { writeSTL, writeSTLZip } from './export/stl.js';
 import { write3MF } from './export/threemf.js';
-import { assignFilaments, colorName } from './export/filaments.js';
+import { assignFilaments, colorName, estimateColorChanges } from './export/filaments.js';
 import { Preview } from './preview.js';
 
 const MAX_OSM_SIDE_KM = 12; // keep the public Overpass servers happy
@@ -134,6 +135,14 @@ const BED_MARGIN_MM = 5;
 const range = (lo, hi) => (v) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 // checks for settings opened from project files (see settings-sanitize.js)
 const SETTING_RULES = {
+  ...Object.fromEntries(LAYERS.flatMap((l) => l.options ?? []).filter((o) => o.key).map((o) => [o.key, range(o.min, o.max)])),
+  smoothing: range(0, 10),
+  exaggeration: range(0.1, 20),
+  gpxWidthMM: range(0.4, 5),
+  gpxHeightMM: range(0.1, 10),
+  'frame.heightMM': range(0.4, 40),
+  'frame.textDepthMM': range(0.2, 3),
+  printStyle: oneOf(['relief', 'flat']),
   shape: oneOf(SHAPES),
   printer: oneOf(['', 'custom', 'bambu-256', ...Object.keys(PRINTERS)]),
   slicer: oneOf(['bambu', 'generic']),
@@ -144,8 +153,8 @@ const SETTING_RULES = {
   widthMM: range(30, 500),
   baseMM: range(0.6, 20),
   cellMM: range(0.2, 2),
-  bandCount: range(2, 6),
-  filaments: range(1, 16),
+  bandCount: (v) => Number.isInteger(v) && v >= 2 && v <= 6,
+  filaments: (v) => [1, 2, 3, 4, 8, 12, 16].includes(v),
   maxTrees: range(0, 30000),
   bedW: range(50, 1000),
   bedD: range(50, 1000),
@@ -169,7 +178,6 @@ function printFootprint(s = state.settings) {
   return { w: s.widthMM + fr, d: (height / width) * s.widthMM + fr, aspect: height / width, fr };
 }
 
-/** Largest model width that fits the bed (either orientation). */
 // Multicolour prints need a prime (purge) tower on the bed: Bambu Studio's is
 // 35 mm wide with a 3 mm brim and sits along the back of the bed (default
 // x 15, y 220 on a 256 mm bed). Keep that strip free.
@@ -203,6 +211,12 @@ function fitsBed(fp, bed) {
 }
 
 const PRESET_NAMES = { city: 'City', town: 'Town', landscape: 'Landscape', mountain: 'Mountain' };
+// Every preset starts from these, so nothing of the previous one is left over
+// (e.g. a town's thin roads after moving on to a city).
+const PRESET_BASE = {
+  cellMM: 0.5, buildingScale: 1.5, minBuildingMM: 0.8, roadScale: 1, minRoadMM: 0.6,
+  colorMode: 'single', bandCount: 4, smoothing: 1, autoExaggeration: true,
+};
 const PRESETS = {
   city: { cellMM: 0.35, buildingScale: 1.5, minBuildingMM: 0.8, colorMode: 'single', smoothing: 1, layers: { buildings: true, roofs: true, roads: true, paths: false, rail: false, water: true, green: true, sand: false, trees: true }, hintKm: 1.5 },
   town: { cellMM: 0.5, buildingScale: 2.5, minBuildingMM: 0.6, roadScale: 0.8, colorMode: 'single', smoothing: 1, layers: { buildings: true, roofs: false, roads: true, paths: false, rail: true, water: true, green: true, sand: false, trees: true }, hintKm: 5 },
@@ -216,6 +230,9 @@ const state = {
   settings: defaultSettings(),
   gpx: null,
   gpxName: '',
+  gpxRev: 0, // goes up with every new route
+  preset: null, // the preset applied last
+  presetFrame: false, // the frame was switched on by a preset, not by the user
   result: null,
   busy: false,
   abort: null,
@@ -280,8 +297,15 @@ function shapeLatLngs(b, shape) {
   return [[b.south, b.west], [b.south, b.east], [b.north, b.east], [b.north, b.west]];
 }
 
+/** The same area with its centre between -180 and 180 degrees (the map can be dragged round the globe). */
+function wrapLon(b) {
+  const turns = Math.round((b.west + b.east) / 2 / 360) * 360;
+  return turns ? { ...b, west: b.west - turns, east: b.east - turns } : b;
+}
+
 function setBBox(b, { fit = false } = {}) {
-  state.bbox = normalizeBBox(b, state.settings.shape);
+  if (![b.west, b.south, b.east, b.north].every(Number.isFinite)) return;
+  state.bbox = wrapLon(normalizeBBox(b, state.settings.shape));
   drawShape();
   if (fit) map.fitBounds(shapeLayer.getBounds(), { padding: [40, 40] });
   updateAreaCard();
@@ -511,6 +535,8 @@ function areaLimits() {
     width, height,
     tooBig: width / 1000 > MAX_SIDE_KM || height / 1000 > MAX_SIDE_KM,
     osmOff: width / 1000 > MAX_OSM_SIDE_KM || height / 1000 > MAX_OSM_SIDE_KM,
+    // beyond the edge of the map data (the date line and the poles)
+    offMap: !cleanBBox(state.bbox),
   };
 }
 
@@ -535,6 +561,8 @@ function bedLine() {
 }
 
 function updateAreaCard() {
+  if (state.bbox) fitToBed(); // first: the width decides whether the model is up to date
+  scheduleSave();
   renderFilamentList();
   updateGuide();
   const card = $('area-card');
@@ -545,8 +573,7 @@ function updateAreaCard() {
     return;
   }
   const s = state.settings;
-  fitToBed();
-  const { width, height, tooBig, osmOff } = areaLimits();
+  const { width, height, tooBig, osmOff, offMap } = areaLimits();
   const wMM = s.widthMM;
   const hMM = (height / width) * wMM;
   const frame = s.frame.enabled ? 2 * s.frame.widthMM : 0;
@@ -561,10 +588,11 @@ function updateAreaCard() {
       <dt>Terrain grid</dt><dd>${cols} × ${rows}</dd>
     </dl>
     ${bedLine()}
+    ${offMap ? '<p class="error">This area crosses the date line or reaches too close to a pole, where the free map data ends. Move it a little.</p>' : ''}
     ${tooBig ? `<p class="error">Too large: max ${MAX_SIDE_KM} km per side.</p>` : ''}
     ${!tooBig && osmOff ? `<p class="muted">Over ${MAX_OSM_SIDE_KM} km: map layers are skipped to spare the free OSM servers. Terrain${state.gpx ? ' and GPX' : ''} only.</p>` : ''}
     ${!osmOff && s.layers.buildings && width > 4000 ? '<p class="muted">Large area with buildings: generation may take a while; consider raising the building height scale.</p>' : ''}`;
-  $('generate').disabled = tooBig || state.busy;
+  $('generate').disabled = tooBig || offMap || state.busy;
 }
 
 // drawing with pointer events (mouse, pen and touch)
@@ -576,7 +604,6 @@ function setDrawing(on) {
   if (on) { map.dragging.disable(); map.boxZoom.disable(); } else { map.dragging.enable(); map.boxZoom.enable(); }
 }
 $('draw').addEventListener('click', () => { setDrawing(!drawing); showView('map'); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawing) setDrawing(false); });
 {
   let start = null;
   let temp = null;
@@ -592,14 +619,26 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawing)
     const lb = L.latLngBounds(a, b);
     return { west: lb.getWest(), south: lb.getSouth(), east: lb.getEast(), north: lb.getNorth() };
   };
+  /** Forget a half-drawn area (Escape, or the system took the touch away). */
+  const abandon = () => {
+    temp?.remove();
+    temp = null;
+    start = null;
+  };
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !drawing) return;
+    abandon();
+    setDrawing(false);
+  });
+  el.addEventListener('pointercancel', abandon);
   el.addEventListener('pointerdown', (e) => {
-    if (!drawing || e.button > 0) return;
+    if (!drawing || e.button > 0 || !e.isPrimary) return;
     start = map.mouseEventToLatLng(e);
     el.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
   el.addEventListener('pointermove', (e) => {
-    if (!start) return;
+    if (!start || !e.isPrimary) return;
     const b = normalizeBBox(boundsOf(start, map.mouseEventToLatLng(e)), state.settings.shape);
     temp?.remove();
     const tip = sizeTip(b);
@@ -607,18 +646,18 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawing)
     temp.bindTooltip(tip.html, { permanent: true, direction: 'center', className: 'size-tip' }).openTooltip();
   });
   el.addEventListener('pointerup', (e) => {
-    if (!start) return;
+    if (!start || !e.isPrimary) return;
     const b = boundsOf(start, map.mouseEventToLatLng(e));
-    temp?.remove();
-    temp = null;
-    start = null;
+    abandon();
     setDrawing(false);
     if (b.east - b.west < 1e-5 || b.north - b.south < 1e-5) return;
+    state.lastPlace = null; // the drawn area replaces the searched place
     setBBox(b);
   });
 }
 $('use-view').addEventListener('click', () => {
   const b = map.getBounds().pad(-0.12);
+  state.lastPlace = null;
   setBBox({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
 });
 /** A km-wide area (height from the shape) centred on a point. */
@@ -633,10 +672,14 @@ $('area-size').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-km]');
   if (!b) return;
   const s = state.settings;
-  s.areaKm = b.dataset.km === 'fit' ? 'fit' : parseFloat(b.dataset.km);
+  const km = b.dataset.km;
+  s.areaKm = km === 'fit' || km === 'best' ? km : parseFloat(km);
   refreshDependents();
+  scheduleSave();
   if (s.areaKm === 'fit' || s.areaKm === 'best') {
-    if (state.lastPlace) goToPlace(state.lastPlace);
+    // these need to know the place, so without one they wait for the next search
+    if (state.lastPlace) goToPlace(state.lastPlace, { stay: true });
+    else setStatus(`“${b.textContent.trim()}” sizes the area to the place you search for: search for one above.`);
     return;
   }
   // resize the current area around its centre, or place one at the map centre
@@ -651,10 +694,8 @@ $('custom-place').addEventListener('click', () => {
   const km = parseFloat($('custom-km').value);
   if (!(km > 0)) return;
   const c = map.getCenter();
-  const dLon = (km * 500) / (M_PER_DEG * cosLat(c.lat));
-  const aspect = SHAPES[state.settings.shape].aspect ?? 0.75;
-  const dLat = (km * 500 * aspect) / M_PER_DEG;
-  setBBox({ west: c.lng - dLon, east: c.lng + dLon, south: c.lat - dLat, north: c.lat + dLat }, { fit: true });
+  state.lastPlace = null;
+  setBBox(areaAround(c.lat, c.lng, Math.min(km, MAX_SIDE_KM)), { fit: true });
 });
 
 // ------------------------------------------------------------------ search
@@ -768,6 +809,7 @@ $('search-q').addEventListener('focus', () => {
   setTimeout(() => $('search').scrollIntoView({ block: 'start', behavior: 'smooth' }), 250);
 });
 
+let searchRun = 0;
 $('search').addEventListener('submit', async (e) => {
   e.preventDefault();
   closeSuggestions();
@@ -778,7 +820,9 @@ $('search').addEventListener('submit', async (e) => {
   list.hidden = false;
   list.innerHTML = '<li>Searching…</li>';
   try {
+    const run = ++searchRun;
     const results = await searchPlace(q);
+    if (run !== searchRun) return; // a newer search is on its way
     list.innerHTML = '';
     if (!results.length) list.innerHTML = '<li>No results</li>';
     results.forEach((r, k) => {
@@ -802,7 +846,7 @@ $('search').addEventListener('submit', async (e) => {
 });
 
 /** Show a search result and select an area there, ready to generate. */
-function goToPlace(r) {
+function goToPlace(r, { stay = false } = {}) {
   showView('map');
   state.lastPlace = r;
   const lat = Number(r.lat), lon = Number(r.lon);
@@ -811,7 +855,8 @@ function goToPlace(r) {
   let best = null;
   if (km === 'best') {
     best = bestView(r);
-    applyPreset(best.preset);
+    // same kind of place as before: keep whatever was changed since
+    if (best.preset !== state.preset) applyPreset(best.preset);
     km = best.km;
   }
   if (km === 'fit' && r.bbox) {
@@ -837,7 +882,7 @@ function goToPlace(r) {
   if (best) setStatus(`Best view for ${place} (${best.what}): ${PRESET_NAMES[best.preset]} preset${typeof best.km === 'number' ? `, ${best.km} km` : ''}.`);
   else setStatus(`Area set around ${place}.`);
   // next step: size, printer and colours
-  showPanelTab('model');
+  if (!stay) showPanelTab('model');
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -859,7 +904,7 @@ const BINDINGS = {
   'frame-label': 'frame.label', 'frame-scaleBar': 'frame.scaleBar', 'frame-northArrow': 'frame.northArrow',
   'frame-textDepthMM': 'frame.textDepthMM',
   printer: 'printer', bedW: 'bedW', bedD: 'bedD', fitBed: 'fitBed',
-  filaments: 'filaments', slicer: 'slicer', areaFollowsMap: 'areaFollowsMap', primeTower: 'primeTower',
+  printStyle: 'printStyle', filaments: 'filaments', slicer: 'slicer', areaFollowsMap: 'areaFollowsMap', primeTower: 'primeTower',
 };
 // extra actions after some inputs change
 const AFTER = {
@@ -922,10 +967,11 @@ for (const el of document.querySelectorAll('input[data-color]')) {
 
 function refreshDependents() {
   const s = state.settings;
-  const show = { elevation: s.elevation, bands: s.colorMode === 'bands', frame: s.frame.enabled };
+  const flat = s.printStyle === 'flat';
+  const show = { elevation: s.elevation, bands: s.colorMode === 'bands', frame: s.frame.enabled, relief: !flat, flat };
   for (const el of document.querySelectorAll('[data-needs]')) el.hidden = !show[el.dataset.needs];
   $('exaggeration').disabled = s.autoExaggeration;
-  $('elev-credit').textContent = s.elevation ? ELEVATION_SOURCES[s.elevationSource].attribution + ' · ' : '';
+  $('elev-credit').textContent = usesElevation(s) ? ELEVATION_SOURCES[s.elevationSource].attribution + ' · ' : '';
   for (const b of $('shape').querySelectorAll('button')) b.classList.toggle('active', b.dataset.v === s.shape);
   for (const b of $('area-size').querySelectorAll('button')) b.classList.toggle('active', b.dataset.km === String(s.areaKm));
   $('printer-custom').hidden = s.printer !== 'custom';
@@ -991,13 +1037,13 @@ function renderLayers() {
           const lab = document.createElement('label');
           lab.className = 'switch';
           lab.innerHTML = `<input type="checkbox" ${s[o.flag] ? 'checked' : ''} /><span></span>${o.label}`;
-          lab.querySelector('input').addEventListener('change', (e) => { s[o.flag] = e.target.checked; });
+          lab.querySelector('input').addEventListener('change', (e) => { s[o.flag] = e.target.checked; updateAreaCard(); });
           body.appendChild(lab);
         } else if (o.layer) {
           const lab = document.createElement('label');
           lab.className = 'switch';
           lab.innerHTML = `<input type="checkbox" ${s.layers[o.layer] ? 'checked' : ''} /><span></span>${o.label}`;
-          lab.querySelector('input').addEventListener('change', (e) => { s.layers[o.layer] = e.target.checked; });
+          lab.querySelector('input').addEventListener('change', (e) => { s.layers[o.layer] = e.target.checked; updateAreaCard(); });
           body.appendChild(lab);
         } else {
           const lab = document.createElement('label');
@@ -1037,10 +1083,19 @@ function applyPreset(name) {
   if (!Object.hasOwn(PRESETS, name)) return null;
   const p = PRESETS[name];
   const { hintKm, layers, frame, ...rest } = p;
-  Object.assign(state.settings, rest);
-  Object.assign(state.settings.layers, layers);
-  if (frame) Object.assign(state.settings.frame, frame);
+  const s = state.settings;
+  Object.assign(s, PRESET_BASE, rest);
+  Object.assign(s.layers, layers);
+  if (frame) {
+    state.presetFrame ||= !s.frame.enabled;
+    Object.assign(s.frame, frame);
+  } else if (state.presetFrame) {
+    s.frame.enabled = false;
+    state.presetFrame = false;
+  }
+  state.preset = name;
   renderSettings();
+  recolorPreview();
   return p;
 }
 
@@ -1057,21 +1112,24 @@ $('gpx').addEventListener('change', async (e) => {
   const info = $('gpx-info');
   if (!file) return;
   try {
-    state.gpx = parseGpx(await file.text());
+    const lines = parseGpx(await file.text()); // a bad file leaves the current route alone
+    state.gpx = lines;
     state.gpxName = file.name;
+    state.gpxRev++;
+    state.lastPlace = null;
     showGpx();
     const b = linesBBox(state.gpx);
     const padX = (b.east - b.west) * 0.1 || 0.003;
     const padY = (b.north - b.south) * 0.1 || 0.003;
     setBBox({ west: b.west - padX, south: b.south - padY, east: b.east + padX, north: b.north + padY }, { fit: true });
   } catch (err) {
-    state.gpx = null;
     info.hidden = false;
     info.innerHTML = `<span class="error">${escapeHtml(err.message)}</span>`;
+    if (state.gpx) info.append(` Still using ${state.gpxName}.`);
   }
   e.target.value = '';
 });
-$('gpx-clear').addEventListener('click', () => { state.gpx = null; state.gpxName = ''; showGpx(); });
+$('gpx-clear').addEventListener('click', () => { state.gpx = null; state.gpxName = ''; state.gpxRev++; showGpx(); updateAreaCard(); });
 function showGpx() {
   gpxLayer?.remove();
   gpxLayer = null;
@@ -1113,9 +1171,16 @@ for (const b of document.querySelectorAll('[data-next]')) {
   });
 }
 
-/** Everything that changes the model; a model built from other values is out of date. */
-function modelKey() {
-  return JSON.stringify([state.bbox, state.settings, state.gpx?.length ?? 0]);
+/** What a model is built from (settings are copied: they can change while it builds). */
+function modelInputs() {
+  return { bbox: { ...state.bbox }, settings: structuredClone(state.settings), gpxRev: state.gpxRev };
+}
+/** Is the current model still what the settings and the area on the map ask for? */
+function isCurrent() {
+  const from = state.result?.from;
+  return !!from && !!state.bbox && from.gpxRev === state.gpxRev
+    && ['west', 'south', 'east', 'north'].every((k) => Math.abs(from.bbox[k] - state.bbox[k]) < 1e-9)
+    && geometryKey(state.settings, from.settings) === geometryKey(from.settings);
 }
 
 /** One line telling you what to do next, plus ticks on finished steps. */
@@ -1131,7 +1196,8 @@ function updateGuide() {
   for (const b of document.querySelectorAll('[data-next]')) b.disabled = !hasArea || state.busy;
   $('footer-next').disabled = !hasArea || state.busy;
   // a terrain-only fallback (OSM servers busy) is not a finished model
-  const fresh = state.result && state.result.key === modelKey() && !state.result.missingMap;
+  const current = isCurrent();
+  const fresh = current && !state.result.missingMap;
   for (const id of ['export-3mf', 'export-stl', 'export-zip']) $(id).classList.toggle('ready', !!fresh && id === 'export-3mf');
   document.body.classList.toggle('has-result', !!state.result);
   $('generate').classList.toggle('attention', hasArea && !state.busy && (!state.result || !fresh) && visited.has('model'));
@@ -1143,7 +1209,7 @@ function updateGuide() {
   else if (!hasArea) html = '<b>Step 1:</b> choose an area: search for a place, draw on the map, or use the map view.';
   else if (!visited.has('model')) html = '<b>Step 2:</b> check the model size, your printer and the filament colours in <b>Model</b>.';
   else if (!state.result) html = '<b>Step 3:</b> optionally pick map layers and a frame, then press <b>Generate model</b>.';
-  else if (state.result.missingMap && state.result.key === modelKey()) html = 'Only the terrain came through: the free OpenStreetMap servers were busy. Press <b>Generate model</b> again for buildings, roads and water (terrain-only downloads still work).';
+  else if (state.result.missingMap && current) html = 'Only the terrain came through: the free OpenStreetMap servers were busy. Press <b>Generate model</b> again for buildings, roads and water (terrain-only downloads still work).';
   else if (!fresh) html = 'Settings changed since the last model: press <b>Generate model</b> to update it.';
   else html = '<b>Done!</b> Download the <b>3MF colour</b> file for Bambu Studio / OrcaSlicer, or an STL.';
   g.innerHTML = html;
@@ -1196,9 +1262,14 @@ function runWorker(input, onProgress) {
       else if (msg.type === 'done') resolve(msg);
       else reject(new Error(msg.message));
     };
-    worker.onerror = (e) => reject(new Error(e.message || 'Model builder crashed'));
+    worker.onerror = (e) => {
+      // start from a clean one next time (it may have run out of memory)
+      worker?.terminate();
+      worker = null;
+      reject(new Error(e.message || 'The model builder stopped, probably out of memory. Try a smaller area or a coarser detail.'));
+    };
     state.abort.signal.addEventListener('abort', () => {
-      worker.terminate();
+      worker?.terminate();
       worker = null;
       reject(new DOMException('Cancelled', 'AbortError'));
     });
@@ -1212,7 +1283,9 @@ $('cancel').addEventListener('click', () => state.abort?.abort());
 async function generate() {
   if (!state.bbox || state.busy) return;
   const bbox = { ...state.bbox };
+  const from = modelInputs();
   const s = structuredClone(state.settings);
+  s.elevation = usesElevation(s);
   setStatus('Building the model…');
   state.abort = new AbortController();
   const signal = state.abort.signal;
@@ -1298,7 +1371,7 @@ async function generate() {
       { bbox, settings: s, elevation, cols, rows, features, gpx: state.gpx },
       (step, f) => setProgress(0.55 + f * 0.45, step),
     );
-    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s, usedOverture: state.usedOverture, key: modelKey(), missingMap: !!osmNote };
+    state.result = { parts: msg.parts, stats: msg.stats, bbox, settings: s, usedOverture: state.usedOverture, from, missingMap: !!osmNote };
     const parts = coloredParts();
     showView('preview');
     preview.show(parts, msg.stats);
@@ -1321,6 +1394,9 @@ async function generate() {
     setBusy(false);
   }
 }
+
+/** Flat models leave the terrain heights out. */
+const usesElevation = (s) => s.elevation && s.printStyle !== 'flat';
 
 function partColor(p) {
   const s = state.settings;
@@ -1360,7 +1436,6 @@ function describeElevation(info) {
 }
 
 const isPhone = () => matchMedia('(max-width: 760px)').matches;
-let drawGpxColor = null;
 /** On a phone the map / 3D view sits above the settings: bring it into view. */
 function revealView() {
   if (isPhone()) document.querySelector('main').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1396,6 +1471,7 @@ function renderStats() {
   if (c.water || c.waterways) rows.push(['Water', `${c.water ?? 0} area${c.water === 1 ? '' : 's'}, ${c.waterways ?? 0} river${c.waterways === 1 ? '' : 's'}${c.sea ? ', sea' : ''}${c.piers ? `, ${c.piers} pier${c.piers === 1 ? '' : 's'}` : ''}`]);
   if (c.green) rows.push(['Green areas', `${c.green.toLocaleString()}${c.parkPaths ? ` · ${c.parkPaths.toLocaleString()} path${c.parkPaths === 1 ? '' : 's'}` : ''}`]);
   if (c.trees) rows.push(['Trees', c.canopies ? `${c.trees.toLocaleString()} merged into ${c.canopies.toLocaleString()} canopy shapes` : c.trees.toLocaleString()]);
+  if (stats.bandHeightsMM) rows.push(['Bands start at', `${stats.bandHeightsMM.map((h) => h.toFixed(1)).join(' · ')} mm`]);
   rows.push(['Triangles', stats.triangles.toLocaleString()]);
   const el = $('stats');
   el.hidden = false;
@@ -1407,11 +1483,15 @@ function renderLegend() {
   const el = $('legend');
   el.hidden = false;
   const { slotOf, filaments } = filamentPlan();
+  // show what will really print: parts that share a filament share its colour
+  for (const f of filaments) for (const id of f.ids) preview.setColor(id, f.color);
   el.innerHTML = '<h4>Filaments &amp; parts</h4>';
   const list = document.createElement('div');
   list.className = 'filament-list compact';
   renderFilamentRows(list, filaments);
   el.appendChild(list);
+  const est = changesLine();
+  if (est) el.insertAdjacentHTML('beforeend', `<p class="changes">${est}</p>`);
   for (const p of coloredParts()) {
     const lab = document.createElement('label');
     const visible = layerOn(p.id) && (preview.meshes.get(p.id)?.visible ?? true);
@@ -1419,7 +1499,13 @@ function renderLegend() {
     const fil = filaments.find((f) => f.slot === slot);
     lab.innerHTML = `<input type="checkbox" ${visible ? 'checked' : ''} /><i style="background:${p.color}"></i>${escapeHtml(p.label)}`
       + (visible && slot ? `<span class="slot" title="Filament ${slot}" style="background:${fil.color};color:${textOn(fil.color)}">${slot}</span>` : '<span class="slot">–</span>');
-    lab.querySelector('input').addEventListener('change', (e) => { preview.setVisible(p.id, e.target.checked); renderLegend(); });
+    lab.querySelector('input').addEventListener('change', (e) => {
+      // ticking a part whose layer is off switches the layer back on
+      if (e.target.checked && !layerOn(p.id)) { state.settings.layers[p.id] = true; renderLayers(); }
+      preview.setVisible(p.id, e.target.checked);
+      renderLegend();
+      updateAreaCard();
+    });
     el.appendChild(lab);
   }
 }
@@ -1427,6 +1513,21 @@ function renderLegend() {
 /** Which filament slot each visible part prints with. */
 function filamentPlan() {
   return assignFilaments(visibleParts(), state.settings.filaments || 4);
+}
+
+// Measured on a real four-colour print: 78 g purged over 157 filament changes.
+const PURGE_G_PER_CHANGE = 0.5;
+
+/** "About 40 filament changes (roughly 20 g purged)" for the current model, or ''. */
+function changesLine({ advice = false } = {}) {
+  if (!state.result) return '';
+  const { slotOf, filaments } = filamentPlan();
+  if (filaments.length < 2) return '';
+  const { changes } = estimateColorChanges(visibleParts(), slotOf);
+  const grams = changes * PURGE_G_PER_CHANGE;
+  const line = `About <b>${changes.toLocaleString()}</b> filament changes at 0.2 mm layers (roughly ${grams < 10 ? Math.ceil(grams) : Math.round(grams / 5) * 5} g of purged filament).`;
+  return advice && changes > 60 && state.result.settings.printStyle !== 'flat'
+    ? `${line} To save filament and hours, set <b>Print style</b> to <b>Flat map</b>.` : line;
 }
 
 /**
@@ -1437,14 +1538,15 @@ function plannedParts() {
   const s = state.settings;
   const L = s.layers;
   const ids = ['terrain'];
-  if (s.elevation && s.colorMode === 'bands') for (let k = 2; k <= s.bandCount; k++) ids.push(`band${k}`);
+  const bands = usesElevation(s) && s.colorMode === 'bands';
+  if (bands) for (let k = 2; k <= s.bandCount; k++) ids.push(`band${k}`);
   for (const id of ['sand', 'green', 'water', 'roads', 'rail', 'trees', 'buildings']) if (L[id]) ids.push(id);
   if (state.gpx) ids.push('gpx');
   if (s.frame.enabled) ids.push('frame', 'text');
   return ids.map((id) => {
     const band = /^band(\d+)$/.exec(id);
     const p = { id, label: band ? `Elevation band ${band[1]}` : PART_LABELS[id], band: band ? +band[1] - 1 : null };
-    return { ...p, color: id === 'terrain' && s.elevation && s.colorMode === 'bands' ? s.bandColors[0] ?? DEFAULT_BANDS[0] : partColor(p) };
+    return { ...p, color: id === 'terrain' && bands ? s.bandColors[0] ?? DEFAULT_BANDS[0] : partColor(p) };
   });
 }
 
@@ -1453,7 +1555,7 @@ function setPartColor(id, color) {
   const s = state.settings;
   const band = /^band(\d+)$/.exec(id);
   if (band) s.bandColors[+band[1] - 1] = color;
-  else if (id === 'terrain' && s.colorMode === 'bands' && s.elevation) s.bandColors[0] = color;
+  else if (id === 'terrain' && s.colorMode === 'bands' && usesElevation(s)) s.bandColors[0] = color;
   else s.colors[id] = color;
   preview.setColor(id, color);
 }
@@ -1469,7 +1571,7 @@ function renderFilamentRows(container, filaments) {
       for (const id of f.ids) setPartColor(id, swatch.value);
       row.querySelector('.name').textContent = colorName(swatch.value);
     });
-    swatch.addEventListener('change', () => { renderLayers(); renderFilamentList(); renderLegend(); drawGpxColor?.(); });
+    swatch.addEventListener('change', () => { renderLayers(); renderFilamentList(); renderLegend(); });
     const text = document.createElement('div');
     const head = document.createElement('b');
     head.append(`Filament ${f.slot} · `);
@@ -1489,12 +1591,14 @@ function renderFilamentRows(container, filaments) {
 function renderFilamentList() {
   const box = $('filament-list');
   if (!box) return;
-  const parts = state.result ? visibleParts() : plannedParts();
+  const current = isCurrent();
+  const parts = current ? visibleParts() : plannedParts();
   const { filaments } = assignFilaments(parts, state.settings.filaments || 4);
   renderFilamentRows(box, filaments);
   const shared = filaments.length < parts.length;
-  $('filament-note').textContent = `${parts.length} part${parts.length === 1 ? '' : 's'} on ${filaments.length} filament${filaments.length === 1 ? '' : 's'}${shared ? ': similar colours share a filament' : ''}. `
+  $('filament-note').textContent = `${parts.length} part${parts.length === 1 ? '' : 's'} on ${filaments.length} filament${filaments.length === 1 ? '' : 's'}${shared ? ': similar colours share a filament, and the 3D preview shows them as they will print' : ''}. `
     + 'Load these colours in these slots (AMS or your printer\'s filament list). Click a swatch to change a colour.';
+  $('changes').innerHTML = current ? changesLine({ advice: true }) : '';
   const bed = currentBed();
   $('printer-hint').hidden = !!bed;
 }
@@ -1516,8 +1620,10 @@ function download(bytes, name, type) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 function baseName() {
-  const label = state.result.settings.frame.label?.trim();
-  if (label) return `topoforge_${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+  // accents become plain letters; names in other scripts fall back to the coordinates
+  const label = (state.result.settings.frame.label ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  if (label) return `topoforge_${label}`;
   const b = state.result.bbox;
   return `topoforge_${((b.south + b.north) / 2).toFixed(4)}_${((b.west + b.east) / 2).toFixed(4)}`;
 }
@@ -1572,10 +1678,15 @@ $('load').addEventListener('change', async (e) => {
     if (data.app !== 'topoforge') throw new Error('Not a TopoForge project file');
     // project files can come from anywhere: keep only valid settings
     state.settings = sanitizeSettings(data.settings, defaultSettings(), SETTING_RULES);
+    state.preset = null;
+    state.presetFrame = false;
+    state.lastPlace = null;
+    state.gpxRev++;
     state.gpx = cleanLines(data.gpx);
     state.gpxName = typeof data.gpxName === 'string' ? data.gpxName.slice(0, 120) : '';
     showGpx();
     renderSettings();
+    recolorPreview();
     const bbox = cleanBBox(data.bbox);
     if (bbox) setBBox(bbox, { fit: true });
     setStatus(`Opened ${file.name}.`);
@@ -1585,14 +1696,100 @@ $('load').addEventListener('change', async (e) => {
   e.target.value = '';
 });
 
+// ------------------------------------------------------------------ remembered settings
+// Settings (printer, colours, layers...) are kept in this browser between visits.
+const STORE = 'topoforge';
+let saveTimer = 0;
+let booted = false;
+function saveNow() {
+  clearTimeout(saveTimer);
+  if (!booted) return;
+  try {
+    localStorage.setItem(STORE, JSON.stringify({
+      v: 1, settings: state.settings, preset: state.preset, presetFrame: state.presetFrame, autoLabel: state.autoLabel ?? '',
+    }));
+  } catch { /* private mode or storage full: nothing is remembered */ }
+}
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 400);
+}
+// colours and other inputs that don't go through updateAreaCard
+document.addEventListener('change', scheduleSave);
+window.addEventListener('pagehide', saveNow);
+
+function restoreSettings() {
+  try {
+    const data = JSON.parse(localStorage.getItem(STORE) ?? 'null');
+    if (!data || data.v !== 1) return;
+    state.settings = sanitizeSettings(data.settings, defaultSettings(), SETTING_RULES);
+    state.preset = typeof data.preset === 'string' && Object.hasOwn(PRESETS, data.preset) ? data.preset : null;
+    state.presetFrame = data.presetFrame === true;
+    if (typeof data.autoLabel === 'string') state.autoLabel = data.autoLabel;
+  } catch { /* damaged or blocked storage: start from the defaults */ }
+}
+
+$('reset').addEventListener('click', () => {
+  if (!confirm('Put every setting back to its default? The area on the map stays.')) return;
+  state.settings = defaultSettings();
+  Object.assign(state, { preset: null, presetFrame: false, autoLabel: '' });
+  renderSettings();
+  if (state.bbox) setBBox(state.bbox);
+  updateBedPreview();
+  recolorPreview();
+  setStatus('Settings are back to their defaults.');
+});
+
+/** Bring the 3D preview in line with the colours and layers in the settings. */
+function recolorPreview() {
+  if (!state.result) return;
+  for (const p of coloredParts()) {
+    preview.setColor(p.id, p.color);
+    preview.setVisible(p.id, layerOn(p.id));
+  }
+  renderLegend();
+}
+
+// ------------------------------------------------------------------ share link
+/** A link that opens this area with these settings (not the printer or filament setup). */
+function shareLink() {
+  const u = new URL(location.href);
+  u.hash = `s=${encodeShare(state.settings, defaultSettings())}`;
+  return u.href;
+}
+$('share').addEventListener('click', async () => {
+  if (!state.bbox) { setStatus('Choose an area first, then copy its link.', true); return; }
+  const link = shareLink();
+  try {
+    await navigator.clipboard.writeText(link);
+    setStatus(`Link copied: it opens this area with these settings${state.gpx ? ' (without the GPX route)' : ''}.`);
+  } catch {
+    prompt('Copy this link:', link);
+  }
+});
+
+// ------------------------------------------------------------------ picture of the model
+$('snapshot').addEventListener('click', async () => {
+  const blob = await preview.snapshot();
+  if (blob) download(blob, `${baseName()}.png`, 'image/png');
+});
+
 // ------------------------------------------------------------------ boot
 {
+  restoreSettings();
   const params = new URLSearchParams(location.search);
+  const shared = decodeShare(/^#s=([\w-]+)$/.exec(location.hash)?.[1]);
+  if (shared) {
+    state.settings = sanitizeSettings(shared, withPersonal(defaultSettings(), state.settings), SETTING_RULES);
+    Object.assign(state, { preset: null, presetFrame: false });
+    // applied once: from here on the address only names the area
+    history.replaceState(null, '', location.pathname + location.search);
+  }
   const shape = params.get('shape');
   if (shape && Object.hasOwn(SHAPES, shape)) state.settings.shape = shape;
+  booted = true;
   renderSettings();
-  const v = params.get('area')?.split(',').map(Number);
-  if (v?.length === 4 && v.every(Number.isFinite) && v[0] < v[2] && v[1] < v[3]) {
-    setBBox({ west: v[0], south: v[1], east: v[2], north: v[3] }, { fit: true });
-  }
+  const [west, south, east, north] = (params.get('area') ?? '').split(',').map((v) => (v.trim() ? Number(v) : NaN));
+  const area = cleanBBox({ west, south, east, north });
+  if (area) setBBox(area, { fit: true });
 }

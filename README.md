@@ -64,10 +64,22 @@ button and Generate becomes a quiet "Generate again".
   same list is in the 3D view. Exported parts are named with their filament
   (3MF "Terrain · F1 beige", STL zip "…_f1_beige_terrain.stl"), so the
   slicer's object list says which spool goes where.
+- **Remembered settings**: printer, colours and layers are kept in your browser
+  between visits; *Reset* puts everything back.
+- **Copy link**: a link that opens the same area with the same settings (your
+  printer and filament setup are not included).
+- **Save picture**: the current 3D view as a PNG.
 - **Filaments**: set how many you have (4 = one AMS / AMS lite). Each part is
   assigned a filament slot; with more parts than filaments, similar colours
   share one (parks + trees, buildings + frame text, terrain + roads + frame).
   The legend shows each part's slot.
+- **Print style**: *Relief* keeps the real terrain; *Flat map* puts every colour
+  into a few layers at the top of a flat base, so a multicolour printer changes
+  filament far less (central Boston at 246 mm: about 15 changes instead of
+  about 259). Buildings keep their full height.
+- **Filament changes**: after each build the app estimates how many changes the
+  print needs (0.2 mm layers) and roughly how much filament gets purged. It is
+  an estimate; the slicer has the exact figure.
 - **Prime tower room**: with more than one filament, the bed fit keeps a
   45 mm strip at the back of the bed free for the slicer's prime (purge)
   tower (Bambu Studio's is 35 mm wide with a 3 mm brim and sits at the back),
@@ -260,6 +272,7 @@ npm run dev        # http://localhost:5173
 npm test           # unit tests (geometry, parsers, exporters)
 npm run build      # static site in dist/ (host anywhere, e.g. GitHub Pages)
 npm run e2e        # browser smoke test (needs Playwright + Chromium)
+npm run e2e:ui     # UI regression test, all outside services stubbed
 ```
 
 Code map: `src/data` (Overpass, elevation, Nominatim, GPX), `src/geo`

@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "e2e": "vite build && node tests/e2e/smoke.mjs",
+    "e2e:ui": "vite build && node tests/e2e/ui.mjs",
     "build:wp": "vite build && node scripts/build-wp.mjs"
   },
   "dependencies": {

@@ -47,6 +47,7 @@
           "Roads, railways, rivers, lakes, the sea and piers",
           "Parks, footpaths and trees",
           "Rectangle, square, circle and hexagon models with a labelled frame",
+          "Flat map style with few filament changes, and an estimate of the changes for every model",
           "Multicolour 3MF with filament slots for Bambu Studio and OrcaSlicer",
           "STL export"
         ]
@@ -171,6 +172,13 @@
                 <input id="bedD" type="number" min="50" max="1000" step="1" /> mm</label>
             </div>
             <label class="switch" data-needs-printer><input id="fitBed" type="checkbox" /><span></span>Fit the model to the bed</label>
+            <label class="stack">Print style
+              <select id="printStyle">
+                <option value="relief">Relief: real terrain (more filament changes)</option>
+                <option value="flat">Flat map: fewest filament changes</option>
+              </select>
+            </label>
+            <p class="hint" data-needs="flat">No hills: all colours sit in a few layers at the top of a flat base, so the printer swaps filament far less. Buildings keep their full height. The heights of roads, parks, water, trees and the frame are set for you.</p>
             <label>Filaments
               <select id="filaments">
                 <option value="1">1 (single colour)</option>
@@ -185,6 +193,7 @@
             <label class="switch" data-needs-printer><input id="primeTower" type="checkbox" /><span></span>Leave room for the prime tower</label>
             <div id="filament-list" class="filament-list" aria-live="polite"></div>
             <p class="hint" id="filament-note"></p>
+            <p class="hint" id="changes"></p>
             <label>Slicer
               <select id="slicer">
                 <option value="bambu">Bambu / Orca</option>
@@ -203,6 +212,7 @@
               </select>
             </label>
 
+            <div data-needs="relief">
             <h3>Terrain</h3>
             <label class="switch"><input id="elevation" type="checkbox" /><span></span>Real elevation</label>
             <div class="indent" data-needs="elevation">
@@ -233,6 +243,7 @@
                 <label>Number of bands<input id="bandCount" type="number" min="2" max="6" step="1" /></label>
                 <div id="band-colors" class="swatches"></div>
               </div>
+            </div>
             </div>
             <div class="next-row"><button type="button" class="next" data-next="layers">Next: map layers →</button><button type="button" class="skip" data-next="generate">Skip to Generate</button></div>
           </section>
@@ -291,6 +302,8 @@
           <div class="row small">
             <button id="save" type="button">Save project</button>
             <label class="button">Open project<input id="load" type="file" accept=".json" hidden /></label>
+            <button id="share" type="button" title="A link that opens this area with these settings">Copy link</button>
+            <button id="reset" type="button" title="Put every setting back to its default">Reset</button>
           </div>
           <p class="credits">
             Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL) ·
@@ -309,6 +322,7 @@
             <button id="cam-angle" type="button" title="Angled view">Angle</button>
             <button id="cam-top" type="button" title="Top view">Top</button>
             <button id="cam-front" type="button" title="Front view">Front</button>
+            <button id="snapshot" type="button" title="Save this view as a picture" aria-label="Save picture">Save<span class="wide">&nbsp;picture</span></button>
           </div>
         </nav>
         <div id="map" class="view active"></div>

@@ -149,6 +149,13 @@ export class Preview {
     if (m) m.visible = visible;
   }
 
+  /** The current view as a PNG blob, or null before anything is shown. */
+  snapshot() {
+    if (!this.renderer || !this.size) return Promise.resolve(null);
+    this.renderer.render(this.scene, this.camera);
+    return new Promise((done) => this.renderer.domElement.toBlob(done, 'image/png'));
+  }
+
   view(kind) {
     if (!this.renderer || !this.size) return;
     // frame the printer bed too, so you can see how the model sits on it

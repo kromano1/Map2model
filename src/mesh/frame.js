@@ -10,10 +10,10 @@ let font;
 const getFont = () => (font ??= new FontLoader().parse(fontData));
 
 /** Frame ring between the outline and the outline grown by `width`. */
-export function addFrame(m, outline, width, zTop) {
+export function addFrame(m, outline, width, zTop, zBottom = 0) {
   const outer = outline.offsetRing(width);
   const hole = outline.ring.slice().reverse();
-  return addPrism(m, outer, [hole], 0, zTop);
+  return addPrism(m, outer, [hole], zBottom, zTop);
 }
 
 /**

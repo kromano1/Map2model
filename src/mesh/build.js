@@ -50,6 +50,9 @@ export const DEFAULTS = {
   // 'trees': one small solid per tree; 'canopy': the trees of each cluster
   // merged into one solid that follows the ground (far fewer print islands)
   treeStyle: 'trees',
+  // 'relief': real terrain. 'flat': a flat map with every colour in the same
+  // few layers, so multicolour printers change filament far less often
+  printStyle: 'relief',
   colorMode: 'single', // 'single' | 'bands'
   bandCount: 4,
   gpxWidthMM: 1.2,
@@ -63,6 +66,18 @@ export const PART_LABELS = {
 };
 
 const SINK = 0.4; // how far features reach into the terrain (mm)
+
+// Flat style: everything but the buildings sits within +-0.6 mm of the top of
+// the base plate, on multiples of the usual 0.2 mm layer. (The odd 0.05 keeps
+// overlapping tops from being coplanar; it slices to the same layer.)
+const FLAT_SINK = 0.6;
+const FLAT_SETTINGS = {
+  colorMode: 'single', waterWaves: false, treeStyle: 'canopy',
+  roadHeightMM: 0.4, greenHeightMM: 0.2, sandHeightMM: 0.2, waterRecessMM: 0.2,
+};
+const FLAT_STREAM_MM = 0.25;
+const FLAT_CANOPY_MM = 0.25; // on grass it goes on top of the park
+const FLAT_FRAME_MM = 0.6;
 const MIN_PRINTABLE_MM = 0.45; // about one 0.4 mm nozzle line
 
 /** Grid dimensions for a model; keeps node count bounded. */
@@ -141,6 +156,15 @@ function percentile(values, p) {
  */
 export function buildModel({ bbox, settings, elevation, cols, rows, features, gpx, onProgress = () => {} }) {
   const s = { ...DEFAULTS, ...settings, frame: { ...DEFAULTS.frame, ...settings?.frame } };
+  const flatStyle = s.printStyle === 'flat';
+  if (flatStyle) {
+    Object.assign(s, FLAT_SETTINGS);
+    s.baseMM = Math.max(1, Math.round(s.baseMM / 0.2) * 0.2);
+    s.gpxHeightMM = Math.min(s.gpxHeightMM, 0.8);
+    s.frame.heightMM = FLAT_FRAME_MM;
+    elevation = null;
+  }
+  const sink = flatStyle ? FLAT_SINK : SINK;
   const layers = s.layers ?? {};
   const proj = makeProjection(bbox, s.widthMM);
   const W = proj.widthMM;
@@ -204,7 +228,8 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
     const flat = relief < Math.max(1.5, 0.02 * W);
     lakes.push({ poly: w, flat, top: Math.max(s.baseMM * 0.5, level - s.waterRecessMM) });
   }
-  if (lakes.some((l) => l.flat)) {
+  // (in the flat style the lakes are cut out of the base plate exactly instead)
+  if (!flatStyle && lakes.some((l) => l.flat)) {
     const z2 = Float32Array.from(z);
     for (const l of lakes) {
       if (!l.flat) continue;
@@ -228,7 +253,14 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
   const parts = [];
   const add = (id, label, mesh, extra = {}) => { if (!mesh.empty) parts.push({ id, label, mesh, ...extra }); };
   const terrain = new MeshBuf();
-  if (!addDrapedSolid(terrain, { outer: outline.ring, holes: [] }, surface, ground, () => 0, { flatBottom: true })) {
+  if (flatStyle) {
+    // a plate, and on it a top layer with the water cut out along its exact shore
+    if (!addPrism(terrain, outline.ring, [], 0, s.baseMM - sink)) throw new Error('Could not build the base plate.');
+    const z0 = s.baseMM - sink - 0.1;
+    for (const p of subtractPolygons([{ outer: outline.ring, holes: [] }], allWater)) {
+      if (!addPrism(terrain, p.outer, p.holes, z0, s.baseMM)) addDrapedSolid(terrain, p, surface, ground, () => z0, { flatBottom: true });
+    }
+  } else if (!addDrapedSolid(terrain, { outer: outline.ring, holes: [] }, surface, ground, () => 0, { flatBottom: true })) {
     throw new Error('Could not build the terrain mesh.');
   }
   add('terrain', PART_LABELS.terrain, terrain);
@@ -260,9 +292,13 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
 
   // --- area features ----------------------------------------------------
   onProgress('Draping water and greenery', 0.35);
+  // on flat ground a plain prism does the job of a draped solid with far fewer triangles
+  const addArea = (mesh, p, top, bottom) => (flatStyle
+    ? addPrism(mesh, p.outer, p.holes, bottom(...p.outer[0]), top(...p.outer[0]))
+    : addDrapedSolid(mesh, p, surface, top, bottom));
   const drapeAll = (list, mesh, topAt) => {
     let ok = 0;
-    for (const p of list) if (addDrapedSolid(mesh, p, surface, topAt(p), (x, y) => ground(x, y) - SINK)) ok++;
+    for (const p of list) if (addArea(mesh, p, topAt(p), (x, y) => ground(x, y) - sink)) ok++;
     return ok;
   };
   const sandMesh = new MeshBuf();
@@ -278,14 +314,16 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
     const top = l.flat
       ? (waveAmp ? (x, y) => l.top - waveAmp * wave(x, y) : () => l.top)
       : (x, y) => ground(x, y) + 0.08 + waveAmp * wave(x, y);
-    const bottom = (x, y) => Math.min(ground(x, y) - SINK, top(x, y) - 0.3);
-    if (addDrapedSolid(waterMesh, l.poly, surface, top, bottom)) counts.water++;
+    const bottom = (x, y) => Math.min(ground(x, y) - sink, top(x, y) - 0.3);
+    if (addArea(waterMesh, l.poly, top, bottom)) counts.water++;
   }
 
   // --- line features -------------------------------------------------------
   onProgress('Laying roads and rivers', 0.5);
   const step = Math.min(surface.cellW, surface.cellH);
+  // heightMM: above the ground, a number or a function of (x, y)
   const ribbons = (mesh, line, widthMM, heightMM, { bridge = false } = {}) => {
+    const over = typeof heightMM === 'function' ? heightMM : () => heightMM;
     let n = 0;
     for (const piece of outline.clipLine(dedupeLine(toMM(line), 1e-4), widthMM / 2 + 0.3)) {
       const pts = dedupeLine(densifyLine(dedupeLine(piece, 1e-4), step), 1e-4);
@@ -304,19 +342,19 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
       pieces.forEach((part, k) => {
         const base = offset;
         offset += part.length - 1;
-        const top = deck ? (i) => deck[base + i] + heightMM : (i, x, y) => ground(x, y) + heightMM;
+        const top = deck ? (i) => deck[base + i] + over(...part[i]) : (i, x, y) => ground(x, y) + over(x, y);
         // a stub shorter than a third of the road's width is covered by the joints
         // at its ends; on its own it is just a sliver island for the slicer
         let len = 0;
         for (let i = 1; i < part.length; i++) len += Math.hypot(part[i][0] - part[i - 1][0], part[i][1] - part[i - 1][1]);
-        if (len >= widthMM / 3 || pieces.length === 1) addRibbon(mesh, part, widthMM, top, (i, x, y) => ground(x, y) - SINK);
+        if (len >= widthMM / 3 || pieces.length === 1) addRibbon(mesh, part, widthMM, top, (i, x, y) => ground(x, y) - sink);
         if (k > 0) {
           const c = part[0];
-          addJoint(mesh, c, widthMM, (deck ? deck[base] : ground(c[0], c[1])) + heightMM, ground(c[0], c[1]) - SINK);
+          addJoint(mesh, c, widthMM, (deck ? deck[base] : ground(c[0], c[1])) + over(c[0], c[1]), ground(c[0], c[1]) - sink);
         }
       });
       for (const [c, zz] of [[pts[0], deck?.[0]], [pts[pts.length - 1], deck?.[pts.length - 1]]]) {
-        addJoint(mesh, c, widthMM, (zz ?? ground(c[0], c[1])) + heightMM, ground(c[0], c[1]) - SINK);
+        addJoint(mesh, c, widthMM, (zz ?? ground(c[0], c[1])) + over(c[0], c[1]), ground(c[0], c[1]) - sink);
       }
       n++;
     }
@@ -327,8 +365,8 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
     for (const piece of outline.clipLine(ptsMM, widthMM / 2 + 0.3)) {
       const pts = dedupeLine(piece, 1e-4);
       if (pts.length < 2) continue;
-      for (const part of splitAtSharpTurns(pts, 55)) addRibbon(mesh, part, widthMM, (i, x, y) => ground(x, y) + heightMM, (i, x, y) => ground(x, y) - SINK);
-      for (const c of [pts[0], pts[pts.length - 1]]) addJoint(mesh, c, widthMM, ground(c[0], c[1]) + heightMM, ground(c[0], c[1]) - SINK);
+      for (const part of splitAtSharpTurns(pts, 55)) addRibbon(mesh, part, widthMM, (i, x, y) => ground(x, y) + heightMM, (i, x, y) => ground(x, y) - sink);
+      for (const c of [pts[0], pts[pts.length - 1]]) addJoint(mesh, c, widthMM, ground(c[0], c[1]) + heightMM, ground(c[0], c[1]) - sink);
       n++;
     }
     return n;
@@ -336,7 +374,11 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
   const lineWidth = (m) => Math.max(s.minRoadMM, m * mm * s.roadScale);
   if (features && layers.water) {
     counts.waterways = 0;
-    for (const w of features.waterways) counts.waterways += ribbons(waterMesh, w.line, Math.max(s.minRoadMM, w.widthM * mm), 0.08);
+    // streams lie almost flush with the ground, but parks are raised: there the
+    // stream has to follow, or it disappears under the grass
+    const inPark = green.length ? makePolygonTest(green) : () => false;
+    const streamH = flatStyle ? FLAT_STREAM_MM : (x, y) => (inPark([x, y]) ? s.greenHeightMM + 0.08 : 0.08);
+    for (const w of features.waterways) counts.waterways += ribbons(waterMesh, w.line, Math.max(s.minRoadMM, w.widthM * mm), streamH);
   }
   add('water', PART_LABELS.water, waterMesh);
 
@@ -349,7 +391,7 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
       if (PATH_CLASSES.has(r.kind) ? !layers.paths : !layers.roads) continue;
       counts.roads += ribbons(roadMesh, r.line, lineWidth(r.widthM), s.roadHeightMM, { bridge: r.bridge });
     }
-    if (layers.rail) for (const r of features.rail) counts.rail += ribbons(railMesh, r.line, lineWidth(r.widthM), s.roadHeightMM * 0.8, { bridge: r.bridge });
+    if (layers.rail) for (const r of features.rail) counts.rail += ribbons(railMesh, r.line, lineWidth(r.widthM), flatStyle ? s.roadHeightMM : s.roadHeightMM * 0.8, { bridge: r.bridge });
 
     // footpaths through parks, even when footpaths are off elsewhere
     counts.parkPaths = 0;
@@ -380,7 +422,7 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
         let lo = Infinity, hi = -Infinity;
         for (const [x, y] of p.outer) { const g = ground(x, y); lo = Math.min(lo, g); hi = Math.max(hi, g); }
         const deckTop = Math.max(hi, seaTop + waveAmp) + Math.max(0.3, s.roadHeightMM);
-        if (addPrism(roadMesh, p.outer, p.holes, lo - SINK, deckTop)) counts.piers++;
+        if (addPrism(roadMesh, p.outer, p.holes, lo - sink, deckTop)) counts.piers++;
       }
       for (const pr of features.piers ?? []) {
         for (const piece of outline.clipLine(dedupeLine(toMM(pr.line), 1e-4), 0.5)) {
@@ -390,8 +432,8 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
           for (const [x, y] of pts) hi = Math.max(hi, ground(x, y));
           const deckTop = Math.max(hi, seaTop + waveAmp) + Math.max(0.3, s.roadHeightMM);
           const w = Math.max(s.minRoadMM, pr.widthM * mm * s.roadScale);
-          for (const part of splitAtSharpTurns(pts, 55)) addRibbon(roadMesh, part, w, () => deckTop, (i, x, y) => ground(x, y) - SINK);
-          for (const c of [pts[0], pts[pts.length - 1]]) addJoint(roadMesh, c, w, deckTop, ground(c[0], c[1]) - SINK);
+          for (const part of splitAtSharpTurns(pts, 55)) addRibbon(roadMesh, part, w, () => deckTop, (i, x, y) => ground(x, y) - sink);
+          for (const c of [pts[0], pts[pts.length - 1]]) addJoint(roadMesh, c, w, deckTop, ground(c[0], c[1]) - sink);
           counts.piers++;
         }
       }
@@ -447,16 +489,16 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
       });
       const canopy = clipPolygons(unionPolygons(circles), outline.ring);
       const heights = plant.map((t) => t[3]).sort((a, b) => a - b);
-      const canopyH = Math.max(s.minTreeMM, heights[heights.length >> 1] * 0.6);
+      const canopyH = flatStyle ? FLAT_CANOPY_MM : Math.max(s.minTreeMM, heights[heights.length >> 1] * 0.6);
       for (const poly of canopy) {
-        const onGrass = greenTop(ringCentre(poly.outer)) ? s.greenHeightMM : 0;
-        if (addDrapedSolid(treeMesh, poly, surface, (x, y) => ground(x, y) + onGrass + canopyH, (x, y) => ground(x, y) - SINK)) counts.canopies = (counts.canopies ?? 0) + 1;
+        const onGrass = greenTop(ringCentre(poly.outer)) ? (flatStyle ? 0.4 : s.greenHeightMM) : 0;
+        if (addArea(treeMesh, poly, (x, y) => ground(x, y) + onGrass + canopyH, (x, y) => ground(x, y) - sink)) counts.canopies = (counts.canopies ?? 0) + 1;
       }
       counts.trees = plant.length;
     } else {
       for (const [x, y, r, h] of plant) {
         const g = ground(x, y) + (greenTop([x, y]) ? s.greenHeightMM : 0);
-        addTree(treeMesh, x, y, ground(x, y) - SINK, g, r, h, x * 7.13 + y * 3.71);
+        addTree(treeMesh, x, y, ground(x, y) - sink, g, r, h, x * 7.13 + y * 3.71);
         counts.trees++;
       }
     }
@@ -502,7 +544,7 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
       let wallM = pitched && b.heightIncludesRoof ? Math.max(b.heightM - roofM, b.heightM * 0.4) : b.heightM;
       if (pitched && b.heightIncludesRoof) roofM = b.heightM - wallM;
       const minM = isPart && s.keepRaisedParts ? b.minHeightM ?? 0 : 0;
-      const zBottom = minM > 0 ? lo + minM * k : lo - SINK;
+      const zBottom = minM > 0 ? lo + minM * k : lo - sink;
       const zEave = Math.max(lo + Math.max(wallM * k, s.minBuildingMM), zBottom + s.minBuildingMM * 0.5, hi + 0.3);
       const roofMM = roofM * k;
       const shape = pitched && roofMM >= 0.3 ? b.roof.shape : 'flat';
@@ -529,7 +571,11 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
     const fw = Math.max(3, s.frame.widthMM);
     const zTop = s.baseMM + Math.max(0.4, s.frame.heightMM);
     const frameMesh = new MeshBuf();
-    addFrame(frameMesh, outline, fw, zTop);
+    // flat style: below the coloured layers the frame prints in the base's
+    // colour, so the plate itself stays one colour
+    const zFrom = flatStyle ? s.baseMM - sink : 0;
+    if (zFrom > 0) addFrame(terrain, outline, fw, zFrom);
+    addFrame(frameMesh, outline, fw, zTop, zFrom);
     add('frame', PART_LABELS.frame, frameMesh);
     const textMesh = new MeshBuf();
     frameInfo = addFrameDetails(textMesh, outline, {
@@ -567,6 +613,9 @@ export function buildModel({ bbox, settings, elevation, cols, rows, features, gp
       elevationRange: elev ? [minE, maxE] : null,
       exaggeration,
       bandEdges,
+      // print heights (mm) where one elevation band turns into the next
+      bandHeightsMM: bandEdges?.slice(1, -1).map((e) => s.baseMM + (e - minE) * mm * exaggeration) ?? null,
+      printStyle: s.printStyle,
       counts,
       frame: frameInfo,
       triangles: parts.reduce((n, p) => n + p.mesh.triCount, 0),

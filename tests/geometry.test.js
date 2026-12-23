@@ -343,6 +343,42 @@ describe('full model + exporters', () => {
     expect(top).toBeLessThan(model.stats.maxZ);
   });
 
+  it('flat style: closed solids, colours confined to a few layers, exact shoreline', () => {
+    const f2 = {
+      ...features,
+      waterways: [{ line: [lonlat(0.02, 0.1), lonlat(0.4, 0.12)], widthM: 4 }],
+      trees: [{ pt: lonlat(0.05, 0.05) }, { pt: lonlat(0.5, 0.8) }],
+      rail: [{ line: [lonlat(0.0, 0.4), lonlat(1.0, 0.42)], widthM: 4 }],
+    };
+    const model = buildModel({
+      bbox, cols, rows, features: f2, elevation,
+      settings: { widthMM: 60, cellMM: 1, baseMM: 2, printStyle: 'flat', colorMode: 'bands', layers: { ...layers, rail: true, trees: true }, frame: { enabled: true, label: 'Zurich', widthMM: 8, heightMM: 10 } },
+    });
+    expect(model.parts.map((p) => p.id)).toEqual(['terrain', 'green', 'water', 'roads', 'rail', 'trees', 'buildings', 'frame', 'text']);
+    for (const { id, mesh } of model.parts) {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = 2; i < mesh.pos.length; i += 3) { lo = Math.min(lo, mesh.pos[i]); hi = Math.max(hi, mesh.pos[i]); }
+      if (id !== 'text') {
+        expect(countBadEdges(mesh), id).toBe(0);
+        expect(signedVolume(mesh), id).toBeGreaterThan(0);
+      }
+      if (id !== 'terrain') expect(lo, id).toBeGreaterThan(1.39);
+      if (id === 'terrain') expect(lo).toBe(0);
+      if (id === 'terrain') expect(hi).toBeCloseTo(2, 5);
+      if (['green', 'water', 'roads', 'rail', 'trees', 'frame'].includes(id)) expect(hi, id).toBeLessThan(2.7);
+    }
+    expect(model.stats.elevationRange).toBe(null);
+    expect(model.stats.bandHeightsMM).toBe(null);
+  });
+
+  it('keeps streams visible where they run through a raised park', () => {
+    const f2 = { ...features, water: [], roads: [], buildings: [], buildingParts: [], green: [{ outer: sq(0.2, 0.2, 0.8, 0.8), holes: [] }], waterways: [{ line: [lonlat(0.3, 0.5), lonlat(0.7, 0.5)], widthM: 4 }] };
+    const flat = new Float32Array((cols + 1) * (rows + 1)).fill(100);
+    const model = buildModel({ bbox, cols, rows, features: f2, elevation: flat, settings: { widthMM: 60, cellMM: 1, layers } });
+    const top = (id) => { const { pos } = model.parts.find((p) => p.id === id).mesh; let z = -Infinity; for (let i = 2; i < pos.length; i += 3) z = Math.max(z, pos[i]); return z; };
+    expect(top('water')).toBeGreaterThan(top('green'));
+  });
+
   it('adds elevation band parts and supports other shapes', () => {
     const model = run({ colorMode: 'bands', bandCount: 3, shape: 'circle' });
     const bands = model.parts.filter((p) => p.id.startsWith('band'));
@@ -426,6 +462,63 @@ describe('filament slots', async () => {
   it('prints everything with one filament if asked', () => {
     const { slotOf } = assignFilaments(parts, 1);
     expect(new Set(slotOf.values())).toEqual(new Set([1]));
+  });
+});
+
+describe('filament change estimate', async () => {
+  const { meshLayers, estimateColorChanges } = await import('../src/export/filaments.js');
+  const box = (z0, z1, x = 0) => { const m = new MeshBuf(); addPrism(m, [[x, 0], [x + 1, 0], [x + 1, 1], [x, 1]], [], z0, z1); return m; };
+  const slots = new Map([['a', 1], ['b', 2], ['c', 3]]);
+  it('finds the layers a solid has material in', () => {
+    expect([...meshLayers(box(0.4, 1.0), 0.2)]).toEqual([0, 0, 1, 1, 1]);
+    expect([...meshLayers(box(0.4, 0.45), 0.2)]).toEqual([0, 0, 0]); // too thin to slice
+  });
+  it('one colour on top of another is one change', () => {
+    expect(estimateColorChanges([{ id: 'a', mesh: box(0, 1) }, { id: 'b', mesh: box(1, 2) }], slots)).toEqual({ changes: 1, layers: 10, mixedLayers: 0 });
+  });
+  it('side by side, each layer starts with the colour the last one ended with', () => {
+    expect(estimateColorChanges([{ id: 'a', mesh: box(0, 1) }, { id: 'b', mesh: box(0, 1, 2) }], slots).changes).toBe(5);
+    expect(estimateColorChanges([{ id: 'a', mesh: box(0, 1) }, { id: 'b', mesh: box(0, 1, 2) }, { id: 'c', mesh: box(0, 1, 4) }], slots).changes).toBe(10);
+  });
+  it('needs no change with one filament', () => {
+    const one = new Map([['a', 1], ['b', 1]]);
+    expect(estimateColorChanges([{ id: 'a', mesh: box(0, 1) }, { id: 'b', mesh: box(0, 2, 2) }], one).changes).toBe(0);
+  });
+});
+
+describe('settings: what needs a rebuild, and share links', async () => {
+  const { geometryKey, encodeShare, decodeShare, diffSettings, withPersonal } = await import('../src/settings-tools.js');
+  const base = {
+    widthMM: 150, autoExaggeration: true, exaggeration: 1.5, colorMode: 'single', bandCount: 4, waterWaves: false, waveMM: 0.4, printStyle: 'relief', smoothing: 1,
+    layers: { buildings: true, trees: true, water: true, rail: false, roofs: true }, colors: { terrain: '#ffffff' }, bandColors: ['#111111'],
+    frame: { enabled: false, label: '' }, filaments: 4, slicer: 'bambu', printer: '', areaKm: 'best',
+  };
+  const same = (change) => geometryKey({ ...base, ...change }, base) === geometryKey(base);
+  it('ignores colours, filaments, slicer and settings of things that are off', () => {
+    expect(same({ colors: { terrain: '#000000' }, bandColors: ['#222222'], filaments: 8, slicer: 'generic', printer: 'bambu-p2s', areaKm: 2 })).toBe(true);
+    expect(same({ exaggeration: 3, bandCount: 5, waveMM: 1, frame: { enabled: false, label: 'X' } })).toBe(true);
+  });
+  it('sees changes that do change the model', () => {
+    expect(same({ widthMM: 151 })).toBe(false);
+    expect(same({ printStyle: 'flat' })).toBe(false);
+    expect(same({ frame: { enabled: true, label: '' } })).toBe(false);
+    expect(same({ layers: { ...base.layers, rail: true } })).toBe(false);
+    expect(same({ layers: { ...base.layers, roofs: false } })).toBe(false);
+  });
+  it('a layer that is only switched off needs no rebuild, except water', () => {
+    expect(same({ layers: { ...base.layers, trees: false } })).toBe(true);
+    expect(same({ layers: { ...base.layers, water: false } })).toBe(false);
+  });
+  it('round-trips a share link without the personal setup', () => {
+    const s = { ...base, widthMM: 200, printer: 'bambu-p2s', filaments: 8, frame: { enabled: true, label: 'Zürich 東京' }, layers: { ...base.layers, trees: false } };
+    const text = encodeShare(s, base);
+    expect(text).toMatch(/^[\w-]+$/);
+    expect(decodeShare(text)).toEqual({ widthMM: 200, frame: { enabled: true, label: 'Zürich 東京' }, layers: { trees: false } });
+    expect(diffSettings(base, base)).toEqual({});
+    expect(withPersonal(base, s)).toMatchObject({ widthMM: 150, printer: 'bambu-p2s', filaments: 8 });
+  });
+  it('survives broken links', () => {
+    for (const bad of [undefined, '', '%%%', 'abc', btoa('[1]'), btoa('null'), 'A'.repeat(20000)]) expect(decodeShare(bad)).toBe(null);
   });
 });
 

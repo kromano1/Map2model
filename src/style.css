@@ -232,6 +232,18 @@ label.stack > select { width: 100%; }
 .leaflet-tooltip.size-tip .bad { color: #ff9b8f; }
 .leaflet-tooltip.size-tip .good { color: #8fe0b5; }
 
+input[type="file"] { width: 100%; min-width: 0; max-width: 100%; }
+label.file { min-width: 0; }
+.row.small { flex-wrap: wrap; }
+@media (max-width: 350px) {
+  #cam-front { display: none; }
+  .ptabs { padding: 0 4px; }
+  .ptabs .step { margin-right: 3px; }
+  .ptabs button { padding: 9px 2px; font-size: 13px; }
+}
+.legend .changes { margin: 6px 0; font-size: 12px; line-height: 1.4; color: var(--muted); max-width: 230px; }
+#changes:empty { display: none; }
+
 @media (max-width: 760px) {
   /* phone: header, then the map / 3D view, then settings; the panel's parts
      become direct children of #app so they can sit around <main> */
@@ -254,10 +266,12 @@ label.stack > select { width: 100%; }
   .overlay h4::after { content: ' ▾'; color: var(--muted); }
   .overlay.open h4::after { content: ' ▴'; }
   .stats { top: 8px; right: 8px; bottom: auto; min-width: 0; }
-  .stats:not(.open) dl, .legend:not(.open) label, .legend:not(.open) .filament-list { display: none; }
+  .stats:not(.open) dl, .legend:not(.open) .changes, .legend:not(.open) label, .legend:not(.open) .filament-list { display: none; }
   .stats.open dl, .legend.open label { margin-top: 6px; }
   .legend { display: block; left: 8px; bottom: 8px; max-height: calc(100% - 60px); overflow-y: auto; }
-  .tabs .viewtools button { padding: 5px 9px; }
+  .tabs > button { padding: 6px 8px; white-space: nowrap; }
+  .tabs .viewtools button { padding: 5px 6px; }
+  .viewtools .wide { display: none; }
   /* while typing a search: suggestions need the space, Generate can wait */
   body.searching .actions { position: static; box-shadow: none; }
   /* nothing to download yet: keep the pinned bar short */
